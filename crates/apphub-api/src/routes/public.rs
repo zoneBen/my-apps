@@ -1,20 +1,24 @@
 //! Public (anonymous) endpoints: home feed, catalog, product details, releases
 //! and public file downloads.
 
-use apphub_db::models::ProductFilter;
-use apphub_db::{now_ms, repo};
+use apphub_db::models::{Product, ProductFilter};
+use apphub_db::{now_ms, repo, Database};
 use axum::extract::{Extension, Path, Query, State};
 use axum::http::HeaderMap;
 use axum::response::Response;
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
+use uuid::Uuid;
 
 use super::admin::products::CategoryDto;
+use crate::counters::register_view;
 use crate::dto::{public_product_card, public_product_detail, ProductCardDto, ProductDetailDto};
 use crate::error::{ApiError, ApiResult};
 use crate::files::file_response;
 use crate::middleware::RequestId;
+use crate::rate_limit::enforce;
 use crate::response::{ok, ok_paginated, ApiResponse, PaginationMeta};
 use crate::state::AppState;
 
@@ -23,6 +27,11 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/public/home", get(home))
         .route("/api/v1/public/products", get(list_products))
         .route("/api/v1/public/products/{slug}", get(product_detail))
+        .route(
+            "/api/v1/public/products/{slug}/like",
+            post(like_product).delete(unlike_product),
+        )
+        .route("/api/v1/public/products/{slug}/view", post(view_product))
         .route(
             "/api/v1/public/products/{slug}/releases",
             get(product_releases),
@@ -161,19 +170,135 @@ async fn list_products(
     ))
 }
 
+async fn published_product_by_slug(db: &mut Database, slug: &str) -> ApiResult<Product> {
+    repo::products::get_product_by_slug(db, slug)
+        .await
+        .map_err(ApiError::from_db)?
+        .filter(|product| product.status == "published")
+        .ok_or_else(|| ApiError::not_found("产品不存在或未发布"))
+}
+
+fn valid_visitor_id(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    (16..=64).contains(&bytes.len())
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_hexdigit() || *byte == b'-')
+}
+
+fn optional_visitor_id(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get("x-visitor-id")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| valid_visitor_id(value))
+        .map(str::to_owned)
+}
+
+fn validate_visitor_id(headers: &HeaderMap) -> ApiResult<String> {
+    optional_visitor_id(headers).ok_or_else(|| {
+        ApiError::validation_details(
+            "缺少或非法的 X-Visitor-Id 请求头",
+            json!({ "field": "visitor_id" }),
+        )
+    })
+}
+
 async fn product_detail(
     State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
     Path(slug): Path<String>,
+    headers: HeaderMap,
 ) -> ApiResult<Json<ApiResponse<ProductDetailDto>>> {
     let mut db = state.db.clone();
-    let product = repo::products::get_product_by_slug(&mut db, &slug)
-        .await
-        .map_err(ApiError::from_db)?
-        .filter(|product| product.status == "published")
-        .ok_or_else(|| ApiError::not_found("产品不存在或未发布"))?;
-    let detail = public_product_detail(&mut db, &product).await?;
+    let product = published_product_by_slug(&mut db, &slug).await?;
+    let liked = match optional_visitor_id(&headers) {
+        Some(visitor) => repo::likes::has_liked(&mut db, &product.id, &visitor)
+            .await
+            .map_err(ApiError::from_db)?,
+        None => false,
+    };
+    let detail = public_product_detail(&mut db, &product, liked).await?;
     Ok(ok(detail, Some(request_id.0)))
+}
+
+#[derive(Debug, Serialize)]
+pub struct LikeData {
+    pub liked: bool,
+    pub like_count: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ViewData {
+    pub counted: bool,
+}
+
+async fn like_product(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    Path(slug): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult<Json<ApiResponse<LikeData>>> {
+    let visitor_id = validate_visitor_id(&headers)?;
+    enforce(&state, "public_like", &headers, 10, 60_000)?;
+    let mut db = state.db.clone();
+    let product = published_product_by_slug(&mut db, &slug).await?;
+    let now = now_ms();
+    let like_id = Uuid::now_v7().to_string();
+    let ip_hash = crate::auth::optional_ip_key(&headers);
+    let mut tx = state.db.begin().await.map_err(ApiError::from_db)?;
+    let (_inserted, like_count) =
+        repo::likes::like_product(&mut tx, &like_id, &product.id, &visitor_id, ip_hash, now)
+            .await
+            .map_err(ApiError::from_db)?;
+    tx.commit().await.map_err(ApiError::from_db)?;
+    Ok(ok(
+        LikeData {
+            liked: true,
+            like_count,
+        },
+        Some(request_id.0),
+    ))
+}
+
+async fn unlike_product(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    Path(slug): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult<Json<ApiResponse<LikeData>>> {
+    let visitor_id = validate_visitor_id(&headers)?;
+    enforce(&state, "public_like", &headers, 10, 60_000)?;
+    let mut db = state.db.clone();
+    let product = published_product_by_slug(&mut db, &slug).await?;
+    let now = now_ms();
+    let mut tx = state.db.begin().await.map_err(ApiError::from_db)?;
+    let (_removed, like_count) =
+        repo::likes::unlike_product(&mut tx, &product.id, &visitor_id, now)
+            .await
+            .map_err(ApiError::from_db)?;
+    tx.commit().await.map_err(ApiError::from_db)?;
+    Ok(ok(
+        LikeData {
+            liked: false,
+            like_count,
+        },
+        Some(request_id.0),
+    ))
+}
+
+async fn view_product(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    Path(slug): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult<Json<ApiResponse<ViewData>>> {
+    let visitor_id = validate_visitor_id(&headers)?;
+    enforce(&state, "public_view", &headers, 60, 60_000)?;
+    let mut db = state.db.clone();
+    let product = published_product_by_slug(&mut db, &slug).await?;
+    let counted = register_view(&state, &product.id, &visitor_id, now_ms());
+    Ok(ok(ViewData { counted }, Some(request_id.0)))
 }
 
 #[derive(Debug, Deserialize)]
@@ -304,6 +429,7 @@ async fn public_file(
     Query(query): Query<FileQuery>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
+    enforce(&state, "public_file", &headers, 600, 60_000)?;
     let mut db = state.db.clone();
     let file = repo::files::get_file(&mut db, &file_id)
         .await

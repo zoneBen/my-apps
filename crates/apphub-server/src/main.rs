@@ -8,6 +8,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
+use apphub_api::counters::flush_views;
 use apphub_api::{build_router, AppState};
 use apphub_core::crypto::{hash_password, validate_password_policy};
 use apphub_db::models::{NewAdmin, NewAudit};
@@ -133,6 +134,15 @@ async fn serve(config_arg: Option<PathBuf>, data_dir_arg: Option<PathBuf>) -> Re
     tokio::spawn(async move {
         run_cleanup_loop(cleanup_state).await;
     });
+    let view_state = state.clone();
+    tokio::spawn(async move {
+        run_view_flush_loop(view_state).await;
+    });
+    let hot_state = state.clone();
+    tokio::spawn(async move {
+        run_hot_score_loop(hot_state).await;
+    });
+    let shutdown_state = state.clone();
 
     let app = build_router(state);
 
@@ -156,6 +166,7 @@ async fn serve(config_arg: Option<PathBuf>, data_dir_arg: Option<PathBuf>) -> Re
         .await
         .context("server error")?;
 
+    flush_views(&shutdown_state).await;
     info!("AppHub server stopped");
     Ok(())
 }
@@ -287,6 +298,51 @@ fn read_password(prompt: &str) -> Result<String> {
         bail!("password must not be empty");
     }
     Ok(password)
+}
+
+async fn run_view_flush_loop(state: AppState) {
+    let mut interval = tokio::time::interval(Duration::from_secs(5));
+    loop {
+        interval.tick().await;
+        flush_views(&state).await;
+    }
+}
+
+async fn run_hot_score_loop(state: AppState) {
+    loop {
+        if let Err(err) = recompute_hot_once(&state).await {
+            tracing::warn!(error = %err, "hot score recompute failed");
+        }
+        let interval = hot_recompute_interval_secs(&state).await;
+        tokio::time::sleep(Duration::from_secs(interval)).await;
+    }
+}
+
+async fn recompute_hot_once(state: &AppState) -> Result<()> {
+    let now = now_ms();
+    let mut db = state.db.clone();
+    let weights = repo::settings::hot_weights(&mut db)
+        .await
+        .context("failed to load hot weights")?;
+    let mut tx = db.begin().await?;
+    repo::products::recompute_hot_scores(&mut tx, &weights, now).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn hot_recompute_interval_secs(state: &AppState) -> u64 {
+    let mut db = state.db.clone();
+    let Ok(rows) = repo::settings::list_settings(&mut db).await else {
+        return 300;
+    };
+    for (key, value_json) in rows {
+        if key == "hot.recompute_interval_sec" {
+            if let Ok(value) = serde_json::from_str::<i64>(&value_json) {
+                return value.clamp(30, 86_400) as u64;
+            }
+        }
+    }
+    300
 }
 
 async fn run_cleanup_loop(state: AppState) {

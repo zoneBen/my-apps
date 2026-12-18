@@ -1,17 +1,31 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
-import { fetchProductDetail, fetchProductReleases } from '../../api/public'
+import {
+  fetchProductDetail,
+  fetchProductReleases,
+  likeProduct,
+  reportProductView,
+  unlikeProduct,
+} from '../../api/public'
 import { getErrorMessage } from '../../api/http'
+import { useVisitorStore } from '../../stores/visitor'
 import { formatBytes, formatCount, formatDate } from '../../utils/format'
 
 const route = useRoute()
 const slug = computed(() => String(route.params.slug ?? ''))
+const visitorStore = useVisitorStore()
+const visitorId = visitorStore.ensure()
+
+const liked = ref(false)
+const likeCount = ref(0)
+const likePending = ref(false)
+const likeError = ref('')
 
 const detailQuery = useQuery({
   queryKey: computed(() => ['public', 'product', slug.value]),
-  queryFn: () => fetchProductDetail(slug.value),
+  queryFn: () => fetchProductDetail(slug.value, visitorId),
 })
 const releasesQuery = useQuery({
   queryKey: computed(() => ['public', 'product', slug.value, 'releases']),
@@ -23,6 +37,76 @@ const releases = computed(() => releasesQuery.data.value?.data.items ?? [])
 const errorMessage = computed(() =>
   getErrorMessage(detailQuery.error.value ?? releasesQuery.error.value),
 )
+
+watch(
+  product,
+  (current) => {
+    if (!current) return
+    liked.value = current.liked ?? false
+    likeCount.value = current.like_count
+  },
+  { immediate: true },
+)
+
+let viewTimer: number | undefined
+
+function scheduleViewReport(targetSlug: string): void {
+  window.clearTimeout(viewTimer)
+  const storageKey = `apphub_view_${targetSlug}`
+  try {
+    if (sessionStorage.getItem(storageKey)) return
+  } catch {
+    // Ignore storage failures; the server dedupes views per visitor per day.
+  }
+  viewTimer = window.setTimeout(() => {
+    void reportProductView(targetSlug, visitorId)
+      .then(() => {
+        try {
+          sessionStorage.setItem(storageKey, '1')
+        } catch {
+          // Ignore storage failures.
+        }
+      })
+      .catch(() => {
+        // Best-effort view reporting.
+      })
+  }, 3000)
+}
+
+watch(
+  () => product.value?.slug,
+  (nextSlug) => {
+    if (nextSlug) scheduleViewReport(nextSlug)
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(() => {
+  window.clearTimeout(viewTimer)
+})
+
+async function toggleLike(): Promise<void> {
+  if (likePending.value || !product.value) return
+  const previousLiked = liked.value
+  const previousCount = likeCount.value
+  liked.value = !previousLiked
+  likeCount.value = Math.max(0, previousCount + (liked.value ? 1 : -1))
+  likePending.value = true
+  likeError.value = ''
+  try {
+    const result = liked.value
+      ? await likeProduct(slug.value, visitorId)
+      : await unlikeProduct(slug.value, visitorId)
+    liked.value = result.data.liked
+    likeCount.value = result.data.like_count
+  } catch (error: unknown) {
+    liked.value = previousLiked
+    likeCount.value = previousCount
+    likeError.value = getErrorMessage(error)
+  } finally {
+    likePending.value = false
+  }
+}
 
 const typeLabels: Record<string, string> = {
   firmware: '固件',
@@ -53,11 +137,21 @@ const typeLabels: Record<string, string> = {
       <p class="muted" style="font-size: 16px">{{ product.summary }}</p>
 
       <div class="detail-stats">
-        <span>♥ {{ formatCount(product.like_count) }}</span>
+        <button
+          type="button"
+          class="like-button"
+          :class="{ 'like-button--active': liked }"
+          :disabled="likePending"
+          :aria-pressed="liked"
+          @click="toggleLike"
+        >
+          {{ liked ? '♥ 已赞' : '♡ 点赞' }} · {{ formatCount(likeCount) }}
+        </button>
         <span>◉ {{ formatCount(product.view_count) }}</span>
         <span>↓ {{ formatCount(product.download_count) }}</span>
         <span v-if="product.published_at">发布于 {{ formatDate(product.published_at) }}</span>
       </div>
+      <p v-if="likeError" class="error-text" style="margin: 6px 0 0">{{ likeError }}</p>
 
       <div v-if="product.tags.length" class="detail-tags">
         <span v-for="tag in product.tags" :key="tag" class="detail-tag">#{{ tag }}</span>

@@ -243,5 +243,17 @@ pub async fn increment_download_counts<E: DbAccess + ?Sized>(
         &[DbValue::int(now), DbValue::text(file_id)],
     )
     .await?;
+    let rows = exec
+        .fetch_all(
+            "SELECT DISTINCT r.product_id AS product_id FROM releases r \
+             JOIN release_artifacts a ON a.release_id = r.id WHERE a.file_id = ?",
+            &[DbValue::text(file_id)],
+        )
+        .await?;
+    let bucket = crate::repo::metrics::hour_bucket(now);
+    for row in rows {
+        let product_id = row.string("product_id")?;
+        crate::repo::metrics::increment_hourly_downloads(exec, &product_id, bucket, 1).await?;
+    }
     Ok(())
 }

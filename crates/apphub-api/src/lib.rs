@@ -1,10 +1,12 @@
 //! HTTP layer: Axum router, middleware, response envelope and embedded SPA.
 
 pub mod auth;
+pub mod counters;
 pub mod dto;
 pub mod error;
 pub mod files;
 pub mod middleware;
+pub mod rate_limit;
 pub mod response;
 pub mod routes;
 pub mod state;

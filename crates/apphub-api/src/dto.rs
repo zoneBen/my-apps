@@ -114,6 +114,7 @@ pub struct ProductDetailDto {
     pub description_md: String,
     pub gallery: Vec<GalleryItemDto>,
     pub releases_summary: Vec<ReleaseSummaryDto>,
+    pub liked: bool,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -121,6 +122,7 @@ pub struct ProductDetailDto {
 pub async fn public_product_detail(
     db: &mut Database,
     product: &Product,
+    liked: bool,
 ) -> ApiResult<ProductDetailDto> {
     let card = public_product_card(db, product).await?;
     let media = repo::products::list_product_media(db, &product.id)
@@ -153,6 +155,7 @@ pub async fn public_product_detail(
         description_md: product.description_md.clone(),
         gallery,
         releases_summary,
+        liked,
         created_at: product.created_at,
         updated_at: product.updated_at,
     })

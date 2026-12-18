@@ -119,6 +119,7 @@ name = "apphub-db"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "serde_json",
  "sqlx",
  "tempfile",
  "thiserror",
@@ -137,6 +138,7 @@ dependencies = [
  "axum",
  "clap",
  "serde",
+ "serde_json",
  "tokio",
  "toml",
  "tracing",

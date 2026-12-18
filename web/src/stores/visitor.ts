@@ -1,12 +1,24 @@
 import { defineStore } from 'pinia'
 
 const STORAGE_KEY = 'apphub_vid'
+const VISITOR_PATTERN = /^[0-9a-fA-F-]{16,64}$/
 
 function createVisitorId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID()
+  const bytes = new Uint8Array(16)
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes)
+  } else {
+    for (let index = 0; index < bytes.length; index += 1) {
+      bytes[index] = Math.floor(Math.random() * 256)
+    }
   }
-  return `v-${Date.now()}-${Math.random().toString(16).slice(2)}`
+  return Array.from(bytes)
+    .map((byte) => byte.toString(16).padStart(2, '0'))
+    .join('')
+}
+
+function isValidVisitorId(value: string | null): value is string {
+  return value !== null && VISITOR_PATTERN.test(value)
 }
 
 export const useVisitorStore = defineStore('visitor', {
@@ -15,14 +27,14 @@ export const useVisitorStore = defineStore('visitor', {
   }),
   actions: {
     ensure(): string {
-      if (this.visitorId) return this.visitorId
+      if (isValidVisitorId(this.visitorId)) return this.visitorId
       let id: string | null = null
       try {
         id = localStorage.getItem(STORAGE_KEY)
       } catch {
         id = null
       }
-      if (!id) {
+      if (!isValidVisitorId(id)) {
         id = createVisitorId()
         try {
           localStorage.setItem(STORAGE_KEY, id)

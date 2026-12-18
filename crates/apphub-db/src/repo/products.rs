@@ -542,3 +542,153 @@ pub async fn replace_product_media<E: DbAccess + ?Sized>(
     }
     Ok(())
 }
+
+/// Weights used by the "hot" ranking formula (see docs/02-data-model.md).
+#[derive(Debug, Clone, Copy)]
+pub struct HotWeights {
+    pub like_weight: f64,
+    pub view_weight: f64,
+    pub download_weight: f64,
+    pub gravity: f64,
+}
+
+impl Default for HotWeights {
+    fn default() -> Self {
+        Self {
+            like_weight: 5.0,
+            view_weight: 1.0,
+            download_weight: 3.0,
+            gravity: 1.5,
+        }
+    }
+}
+
+/// `score = (like*w_like + view*w_view + download*w_download) / (age_hours + 2)^gravity`
+pub fn compute_hot_score(
+    like_count: i64,
+    view_count: i64,
+    download_count: i64,
+    published_at: Option<i64>,
+    now: i64,
+    weights: &HotWeights,
+) -> f64 {
+    let Some(published_at) = published_at else {
+        return 0.0;
+    };
+    let age_hours = ((now - published_at).max(0) as f64) / 3_600_000.0;
+    let numerator = weights.like_weight * like_count.max(0) as f64
+        + weights.view_weight * view_count.max(0) as f64
+        + weights.download_weight * download_count.max(0) as f64;
+    let denominator = (age_hours + 2.0).powf(weights.gravity);
+    if !denominator.is_finite() || denominator <= 0.0 {
+        return 0.0;
+    }
+    let score = numerator / denominator;
+    if score.is_finite() {
+        score
+    } else {
+        0.0
+    }
+}
+
+pub async fn set_hot_score<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    product_id: &str,
+    score: f64,
+) -> Result<u64, DbError> {
+    exec.execute(
+        "UPDATE products SET hot_score = ? WHERE id = ?",
+        &[DbValue::real(score), DbValue::text(product_id)],
+    )
+    .await
+}
+
+/// Recompute and persist `hot_score` for every published product.
+pub async fn recompute_hot_scores<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    weights: &HotWeights,
+    now: i64,
+) -> Result<u64, DbError> {
+    let rows = exec
+        .fetch_all(
+            "SELECT id, like_count, view_count, download_count, published_at \
+             FROM products WHERE status = 'published'",
+            &[],
+        )
+        .await?;
+    let mut updated = 0u64;
+    for row in rows {
+        let id = row.string("id")?;
+        let score = compute_hot_score(
+            row.i64("like_count")?,
+            row.i64("view_count")?,
+            row.i64("download_count")?,
+            row.opt_i64("published_at")?,
+            now,
+            weights,
+        );
+        set_hot_score(exec, &id, score).await?;
+        updated += 1;
+    }
+    Ok(updated)
+}
+
+pub async fn increment_views<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    product_id: &str,
+    delta: i64,
+    now: i64,
+) -> Result<u64, DbError> {
+    if delta <= 0 {
+        return Ok(0);
+    }
+    let updated = exec
+        .execute(
+            "UPDATE products SET view_count = view_count + ?, updated_at = ? WHERE id = ?",
+            &[
+                DbValue::int(delta),
+                DbValue::int(now),
+                DbValue::text(product_id),
+            ],
+        )
+        .await?;
+    super::metrics::increment_hourly_views(
+        exec,
+        product_id,
+        super::metrics::hour_bucket(now),
+        delta,
+    )
+    .await?;
+    Ok(updated)
+}
+
+#[cfg(test)]
+mod hot_tests {
+    use super::*;
+
+    #[test]
+    fn scores_match_formula_and_decay_with_age() {
+        let weights = HotWeights::default();
+        let now = 1_000_000_000_i64;
+        let fresh = compute_hot_score(10, 0, 0, Some(now), now, &weights);
+        let expected = (10.0 * 5.0) / 2.0_f64.powf(1.5);
+        assert!((fresh - expected).abs() < 1e-9);
+
+        let older = compute_hot_score(10, 0, 0, Some(now - 48 * 3_600_000), now, &weights);
+        assert!(older < fresh);
+        assert_eq!(compute_hot_score(10, 10, 10, None, now, &weights), 0.0);
+    }
+
+    #[test]
+    fn combines_all_weights() {
+        let weights = HotWeights {
+            like_weight: 2.37,
+            view_weight: 1.0,
+            download_weight: 3.0,
+            gravity: 0.0,
+        };
+        let score = compute_hot_score(3, 4, 2, Some(0), 0, &weights);
+        let expected = 3.0 * 2.37 + 4.0 + 2.0 * 3.0;
+        assert!((score - expected).abs() < 1e-9);
+    }
+}

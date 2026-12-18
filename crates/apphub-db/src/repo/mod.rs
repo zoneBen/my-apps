@@ -5,6 +5,8 @@ pub mod auth;
 pub mod categories;
 pub mod channels;
 pub mod files;
+pub mod likes;
+pub mod metrics;
 pub mod products;
 pub mod releases;
 pub mod settings;

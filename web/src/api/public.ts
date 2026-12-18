@@ -48,8 +48,25 @@ export interface PublicProductDetail extends ProductCard {
   description_md: string
   gallery: GalleryItem[]
   releases_summary: ReleaseSummary[]
+  liked?: boolean
   created_at: number
   updated_at: number
+}
+
+export interface LikeResult {
+  liked: boolean
+  like_count: number
+}
+
+export interface ViewResult {
+  counted: boolean
+}
+
+export interface PublicCategory {
+  id: string
+  slug: string
+  name: string
+  sort_order: number
 }
 
 export interface PublicArtifact {
@@ -77,8 +94,43 @@ export interface PublicRelease {
   artifacts: PublicArtifact[]
 }
 
-export function fetchProductDetail(slug: string): Promise<ApiResult<PublicProductDetail>> {
-  return apiRequest<PublicProductDetail>(`/api/v1/public/products/${encodeURIComponent(slug)}`)
+export function fetchCategories(): Promise<ApiResult<{ items: PublicCategory[] }>> {
+  return apiRequest<{ items: PublicCategory[] }>('/api/v1/public/categories')
+}
+
+export function fetchProductDetail(
+  slug: string,
+  visitorId?: string,
+): Promise<ApiResult<PublicProductDetail>> {
+  const headers: HeadersInit = visitorId ? { 'X-Visitor-Id': visitorId } : {}
+  return apiRequest<PublicProductDetail>(
+    `/api/v1/public/products/${encodeURIComponent(slug)}`,
+    { headers },
+  )
+}
+
+export function likeProduct(slug: string, visitorId: string): Promise<ApiResult<LikeResult>> {
+  return apiRequest<LikeResult>(
+    `/api/v1/public/products/${encodeURIComponent(slug)}/like`,
+    { method: 'POST', headers: { 'X-Visitor-Id': visitorId } },
+  )
+}
+
+export function unlikeProduct(slug: string, visitorId: string): Promise<ApiResult<LikeResult>> {
+  return apiRequest<LikeResult>(
+    `/api/v1/public/products/${encodeURIComponent(slug)}/like`,
+    { method: 'DELETE', headers: { 'X-Visitor-Id': visitorId } },
+  )
+}
+
+export function reportProductView(
+  slug: string,
+  visitorId: string,
+): Promise<ApiResult<ViewResult>> {
+  return apiRequest<ViewResult>(
+    `/api/v1/public/products/${encodeURIComponent(slug)}/view`,
+    { method: 'POST', headers: { 'X-Visitor-Id': visitorId } },
+  )
 }
 
 export function fetchProductReleases(slug: string): Promise<ApiResult<{ items: PublicRelease[] }>> {
@@ -90,6 +142,7 @@ export function fetchProductReleases(slug: string): Promise<ApiResult<{ items: P
 export interface ProductListQuery {
   q?: string
   type?: string
+  category?: string
   sort?: string
   page?: number
   page_size?: number
@@ -112,6 +165,7 @@ export function fetchProducts(params: ProductListQuery): Promise<ApiResult<Produ
   const query = buildQuery({
     q: params.q,
     type: params.type,
+    category: params.category,
     sort: params.sort,
     page: params.page,
     page_size: params.page_size,

@@ -1,3 +1,4 @@
+use crate::repo::products::HotWeights;
 use crate::{DbAccess, DbError, DbValue};
 
 pub async fn list_settings<E: DbAccess + ?Sized>(
@@ -29,4 +30,24 @@ pub async fn upsert_setting<E: DbAccess + ?Sized>(
     )
     .await?;
     Ok(())
+}
+
+pub async fn hot_weights<E: DbAccess + ?Sized>(exec: &mut E) -> Result<HotWeights, DbError> {
+    let mut weights = HotWeights::default();
+    for (key, value_json) in list_settings(exec).await? {
+        let Ok(value) = serde_json::from_str::<f64>(&value_json) else {
+            continue;
+        };
+        if !value.is_finite() {
+            continue;
+        }
+        match key.as_str() {
+            "hot.like_weight" if value >= 0.0 => weights.like_weight = value,
+            "hot.view_weight" if value >= 0.0 => weights.view_weight = value,
+            "hot.download_weight" if value >= 0.0 => weights.download_weight = value,
+            "hot.gravity" if value > 0.0 => weights.gravity = value,
+            _ => {}
+        }
+    }
+    Ok(weights)
 }

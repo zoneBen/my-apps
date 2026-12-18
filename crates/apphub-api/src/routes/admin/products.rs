@@ -605,6 +605,20 @@ async fn publish_product(
     repo::products::mark_product_assets_public(&mut tx, &product_id, now)
         .await
         .map_err(ApiError::from_db)?;
+    let weights = repo::settings::hot_weights(&mut tx)
+        .await
+        .map_err(ApiError::from_db)?;
+    let hot_score = repo::products::compute_hot_score(
+        product.like_count,
+        product.view_count,
+        product.download_count,
+        Some(now),
+        now,
+        &weights,
+    );
+    repo::products::set_hot_score(&mut tx, &product_id, hot_score)
+        .await
+        .map_err(ApiError::from_db)?;
     repo::audit::insert_audit(
         &mut tx,
         &audit_entry(

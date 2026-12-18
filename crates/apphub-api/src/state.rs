@@ -4,6 +4,8 @@ use apphub_db::Database;
 use apphub_storage::LocalStorage;
 
 use crate::auth::LoginLimiter;
+use crate::counters::ViewTracker;
+use crate::rate_limit::RateLimiter;
 
 /// Shared application state for all route handlers.
 #[derive(Clone)]
@@ -19,6 +21,8 @@ pub struct AppState {
     pub upload_max_size_bytes: i64,
     pub upload_session_ttl_hours: i64,
     pub login_limiter: Arc<Mutex<LoginLimiter>>,
+    pub rate_limiter: Arc<Mutex<RateLimiter>>,
+    pub view_tracker: Arc<Mutex<ViewTracker>>,
 }
 
 impl AppState {
@@ -41,6 +45,8 @@ impl AppState {
             upload_max_size_bytes: 4 * 1024 * 1024 * 1024,
             upload_session_ttl_hours: 24,
             login_limiter: Arc::new(Mutex::new(LoginLimiter::default())),
+            rate_limiter: Arc::new(Mutex::new(RateLimiter::default())),
+            view_tracker: Arc::new(Mutex::new(ViewTracker::default())),
         }
     }
 }
