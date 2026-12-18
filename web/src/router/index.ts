@@ -1,0 +1,121 @@
+import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import { pinia } from '../stores'
+import { useAuthStore } from '../stores/auth'
+
+const routes: RouteRecordRaw[] = [
+  {
+    path: '/',
+    component: () => import('../layouts/PublicLayout.vue'),
+    children: [
+      {
+        path: '',
+        name: 'home',
+        component: () => import('../views/public/HomeView.vue'),
+        meta: { title: '首页' },
+      },
+      {
+        path: 'products',
+        name: 'products',
+        component: () => import('../views/public/ProductListView.vue'),
+        meta: { title: '产品列表' },
+      },
+      {
+        path: 'products/:slug',
+        name: 'product-detail',
+        component: () => import('../views/public/ProductDetailView.vue'),
+        meta: { title: '产品详情' },
+      },
+    ],
+  },
+  {
+    path: '/admin/login',
+    name: 'admin-login',
+    component: () => import('../views/admin/LoginView.vue'),
+    meta: { title: '管理员登录' },
+  },
+  {
+    path: '/admin',
+    component: () => import('../layouts/AdminLayout.vue'),
+    meta: { requiresAuth: true },
+    children: [
+      {
+        path: '',
+        redirect: { name: 'admin-dashboard' },
+      },
+      {
+        path: 'dashboard',
+        name: 'admin-dashboard',
+        component: () => import('../views/admin/DashboardView.vue'),
+        meta: { title: '数据概览' },
+      },
+      {
+        path: 'products',
+        name: 'admin-products',
+        component: () => import('../views/admin/PlaceholderView.vue'),
+        meta: { title: '产品管理' },
+      },
+      {
+        path: 'ads',
+        name: 'admin-ads',
+        component: () => import('../views/admin/PlaceholderView.vue'),
+        meta: { title: '开屏广告' },
+      },
+      {
+        path: 'notices',
+        name: 'admin-notices',
+        component: () => import('../views/admin/PlaceholderView.vue'),
+        meta: { title: '安全通知' },
+      },
+      {
+        path: 'api-keys',
+        name: 'admin-api-keys',
+        component: () => import('../views/admin/PlaceholderView.vue'),
+        meta: { title: 'API 密钥' },
+      },
+      {
+        path: 'audit',
+        name: 'admin-audit',
+        component: () => import('../views/admin/PlaceholderView.vue'),
+        meta: { title: '审计日志' },
+      },
+      {
+        path: 'settings',
+        name: 'admin-settings',
+        component: () => import('../views/admin/PlaceholderView.vue'),
+        meta: { title: '系统设置' },
+      },
+    ],
+  },
+  {
+    path: '/:pathMatch(.*)*',
+    name: 'not-found',
+    component: () => import('../views/NotFoundView.vue'),
+    meta: { title: '页面不存在' },
+  },
+]
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes,
+  scrollBehavior() {
+    return { top: 0 }
+  },
+})
+
+router.beforeEach(async (to) => {
+  if (to.matched.some((record) => record.meta.requiresAuth === true)) {
+    const auth = useAuthStore(pinia)
+    const authenticated = await auth.ensureSession()
+    if (!authenticated) {
+      return { name: 'admin-login', query: { redirect: to.fullPath } }
+    }
+  }
+  return true
+})
+
+router.afterEach((to) => {
+  const title = typeof to.meta.title === 'string' ? to.meta.title : ''
+  document.title = title ? `${title} · AppHub` : 'AppHub'
+})
+
+export default router

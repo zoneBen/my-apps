@@ -1,0 +1,27 @@
+# AppHub configuration example (Linux).
+# Precedence: built-in defaults < this file < APPHUB__* environment variables.
+# Leave database.url and storage.root empty to use platform defaults.
+
+[server]
+listen = "0.0.0.0:8080"
+public_base_url = "https://apps.example.com"   # used for generated download/update URLs; empty = relative
+cookie_secure = true                            # set false only for plain-HTTP intranet testing
+trusted_proxies = []                            # only trust X-Forwarded-For from these IPs/CIDRs
+max_body_bytes = 1048576                        # JSON body limit; uploads are limited separately
+
+[database]
+driver = "sqlite"                               # sqlite | postgres
+# url = "sqlite:///opt/apps/apphub/data/apphub.db?mode=rwc"
+# url = "postgres://apphub:change-me@127.0.0.1:5432/apphub"
+max_connections = 8
+auto_migrate = true
+
+[storage]
+driver = "local"
+# root = "/opt/apps/apphub/data"
+
+[log]
+level = "info"                                  # trace|debug|info|warn|error
+format = "text"                                 # text|json
+# dir = "/opt/apps/apphub/logs"
+retention_days = 14

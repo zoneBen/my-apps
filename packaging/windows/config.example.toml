@@ -1,0 +1,22 @@
+# AppHub configuration example (Windows).
+# Place at %ProgramData%\apphub\config\config.toml.
+# Precedence: built-in defaults < this file < APPHUB__* environment variables.
+
+[server]
+listen = "0.0.0.0:8080"
+public_base_url = "http://localhost:8080"
+cookie_secure = false                           # enable when served behind HTTPS
+
+[database]
+driver = "sqlite"
+# url = "postgres://apphub:change-me@127.0.0.1:5432/apphub"
+max_connections = 8
+auto_migrate = true
+
+[storage]
+driver = "local"
+
+[log]
+level = "info"
+format = "text"
+retention_days = 14

@@ -1,0 +1,27 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Frontend
+web/node_modules/
+web/dist/
+web/coverage/
+*.tsbuildinfo
+
+# Runtime data (local dev)
+/data/
+/logs/
+/apphub.db*
+*.log
+
+# Env / IDE / OS
+.env
+.env.*
+!.env.example
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Local design draft (not tracked)
+/初步设计.txt

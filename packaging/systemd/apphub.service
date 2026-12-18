@@ -1,0 +1,25 @@
+[Unit]
+Description=AppHub asset management service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=apphub
+Group=apphub
+WorkingDirectory=/opt/apps/apphub
+ExecStart=/opt/apps/apphub/bin/apphub serve --config /opt/apps/apphub/config/config.toml
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+KillSignal=SIGTERM
+LimitNOFILE=65535
+Environment=RUST_LOG=info
+EnvironmentFile=-/opt/apps/apphub/config/apphub.env
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

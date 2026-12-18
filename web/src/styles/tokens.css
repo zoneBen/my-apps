@@ -1,0 +1,37 @@
+:root {
+  --color-paper: #f3efe6;
+  --color-surface: #fffdf8;
+  --color-surface-muted: #ebe5d8;
+  --color-ink: #16150f;
+  --color-ink-muted: #6b665b;
+  --color-line: #d8d2c4;
+  --color-accent: #ff4d1c;
+  --color-accent-ink: #ffffff;
+  --color-success: #1f7a4d;
+  --color-warning: #b26a00;
+  --color-danger: #c62828;
+
+  --font-display: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", Georgia, serif;
+  --font-body: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  --radius-sm: 2px;
+  --radius-md: 6px;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --duration-fast: 150ms;
+  --duration-normal: 280ms;
+
+  --page-max-width: 1180px;
+  --header-height: 64px;
+}

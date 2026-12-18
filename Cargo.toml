@@ -1,0 +1,46 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/apphub-core",
+    "crates/apphub-db",
+    "crates/apphub-storage",
+    "crates/apphub-api",
+    "crates/apphub-server",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["mrcong"]
+
+[workspace.dependencies]
+apphub-db = { path = "crates/apphub-db" }
+apphub-storage = { path = "crates/apphub-storage" }
+apphub-api = { path = "crates/apphub-api" }
+
+anyhow = "1"
+async-trait = "0.1"
+axum = "0.8"
+clap = { version = "4", features = ["derive"] }
+http-body-util = "0.1"
+mime_guess = "2"
+rust-embed = "8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "migrate", "macros"] }
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "net", "fs", "time"] }
+toml = "0.8"
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["trace", "compression-gzip"] }
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+uuid = { version = "1", features = ["v4", "v7", "serde"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

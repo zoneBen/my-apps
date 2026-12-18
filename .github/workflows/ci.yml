@@ -1,0 +1,142 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: Frontend (lint, typecheck, test, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.4.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Lint
+        run: pnpm lint
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Unit tests
+        run: pnpm test --run
+      - name: Build
+        run: pnpm build
+      - name: Upload frontend build
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          retention-days: 1
+          if-no-files-found: error
+
+  backend:
+    name: Backend (fmt, clippy, tests SQLite)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: '.'
+      - name: Format check
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test --workspace
+
+  backend-postgres:
+    name: Backend (PostgreSQL migrations)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: apphub
+          POSTGRES_PASSWORD: apphub
+          POSTGRES_DB: apphub_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U apphub -d apphub_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_POSTGRES_URL: postgres://apphub:apphub@localhost:5432/apphub_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: '.'
+      - name: Test migrations against PostgreSQL
+        run: cargo test -p apphub-db --features db-postgres
+
+  build-smoke:
+    name: Build & runtime smoke (embedded SPA)
+    needs: [frontend, backend]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: '.'
+      - name: Download frontend build
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+      - name: Build release binary
+        run: cargo build --release -p apphub-server
+      - name: Runtime smoke test
+        run: |
+          set -euo pipefail
+          DATA="$(mktemp -d)"
+          export APPHUB__SERVER__LISTEN=127.0.0.1:18080
+          export APPHUB__STORAGE__ROOT="$DATA/storage"
+          export APPHUB__LOG__DIR="$DATA/logs"
+          ./target/release/apphub serve --data-dir "$DATA/data" >"$DATA/server.log" 2>&1 &
+          PID=$!
+          trap 'kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true' EXIT
+
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/healthz >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+
+          curl -fsS http://127.0.0.1:18080/healthz
+          curl -fsS http://127.0.0.1:18080/readyz
+          curl -fsS http://127.0.0.1:18080/api/v1/public/home | grep -q '"success":true'
+          curl -fsS http://127.0.0.1:18080/ | grep -qi '<html'
+          ./target/release/apphub version
+          if ldd target/release/apphub | grep -E 'libssl|libsqlite3'; then
+            echo "unexpected dynamic dependency on OpenSSL or system SQLite" >&2
+            exit 1
+          fi

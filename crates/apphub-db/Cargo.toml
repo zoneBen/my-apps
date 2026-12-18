@@ -1,0 +1,19 @@
+[package]
+name = "apphub-db"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[features]
+default = ["db-sqlite"]
+db-sqlite = ["sqlx/sqlite"]
+db-postgres = ["sqlx/postgres"]
+
+[dependencies]
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
