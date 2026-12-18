@@ -1,5 +1,9 @@
+use std::sync::{Arc, Mutex};
+
 use apphub_db::Database;
 use apphub_storage::LocalStorage;
+
+use crate::auth::LoginLimiter;
 
 /// Shared application state for all route handlers.
 #[derive(Clone)]
@@ -8,4 +12,35 @@ pub struct AppState {
     pub storage: LocalStorage,
     pub version: &'static str,
     pub max_body_bytes: usize,
+    pub cookie_secure: bool,
+    pub session_ttl_hours: i64,
+    pub session_idle_hours: i64,
+    pub upload_chunk_size_bytes: i64,
+    pub upload_max_size_bytes: i64,
+    pub upload_session_ttl_hours: i64,
+    pub login_limiter: Arc<Mutex<LoginLimiter>>,
+}
+
+impl AppState {
+    /// Build state with documented defaults for fields not derived from config.
+    pub fn with_defaults(
+        db: Database,
+        storage: LocalStorage,
+        version: &'static str,
+        max_body_bytes: usize,
+    ) -> Self {
+        Self {
+            db,
+            storage,
+            version,
+            max_body_bytes,
+            cookie_secure: true,
+            session_ttl_hours: 168,
+            session_idle_hours: 12,
+            upload_chunk_size_bytes: 8 * 1024 * 1024,
+            upload_max_size_bytes: 4 * 1024 * 1024 * 1024,
+            upload_session_ttl_hours: 24,
+            login_limiter: Arc::new(Mutex::new(LoginLimiter::default())),
+        }
+    }
 }

@@ -1,5 +1,9 @@
 //! HTTP layer: Axum router, middleware, response envelope and embedded SPA.
 
+pub mod auth;
+pub mod dto;
+pub mod error;
+pub mod files;
 pub mod middleware;
 pub mod response;
 pub mod routes;
@@ -19,7 +23,7 @@ pub fn build_router(state: AppState) -> Router {
     let max_body_bytes = state.max_body_bytes;
 
     Router::new()
-        .merge(routes::router())
+        .merge(routes::router(state.clone()))
         .fallback(static_assets::handler)
         .layer(axum_middleware::from_fn(middleware::request_id))
         .layer(axum_middleware::from_fn(middleware::security_headers))

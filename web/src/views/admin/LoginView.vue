@@ -79,7 +79,8 @@ async function submit(): Promise<void> {
       </el-button>
 
       <p class="admin-login__hint">
-        管理员认证接口将在 M1 接入；当前版本可通过骨架的登录页面验证界面与路由守卫。
+        首次使用请先在服务器上通过 CLI 创建管理员：
+        <code>apphub admin create --username admin</code>
       </p>
     </el-form>
   </div>

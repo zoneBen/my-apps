@@ -1,0 +1,1112 @@
+use apphub_api::{build_router, AppState};
+use apphub_core::crypto::{hash_password, sha256_hex};
+use apphub_db::models::NewAdmin;
+use apphub_db::{now_ms, repo, ConnectOptions, Database, DbTarget};
+use apphub_storage::LocalStorage;
+use axum::body::Body;
+use axum::http::{header, Method, Request, StatusCode};
+use axum::Router;
+use http_body_util::BodyExt;
+use serde_json::{json, Value};
+use tempfile::TempDir;
+use tower::ServiceExt;
+
+const ADMIN_USER: &str = "admin";
+const ADMIN_PASSWORD: &str = "Admin12345678";
+
+struct TestApp {
+    app: Router,
+    _dir: TempDir,
+}
+
+async fn test_app() -> TestApp {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db = Database::connect(
+        &DbTarget::SqlitePath(dir.path().join("data").join("apphub.db")),
+        ConnectOptions {
+            max_connections: 4,
+            auto_migrate: true,
+        },
+    )
+    .await
+    .expect("connect db");
+    let storage = LocalStorage::new(dir.path().join("data"));
+    storage.ensure_dirs().await.expect("storage dirs");
+
+    let mut db_for_admin = db.clone();
+    repo::auth::create_admin(
+        &mut db_for_admin,
+        &NewAdmin {
+            id: "admin-1".to_owned(),
+            username: ADMIN_USER.to_owned(),
+            password_hash: hash_password(ADMIN_PASSWORD).expect("hash"),
+            now: now_ms(),
+        },
+    )
+    .await
+    .expect("create admin");
+
+    // Keep JSON body limit small so chunk uploads prove their route override works.
+    let mut state = AppState::with_defaults(db, storage, "test", 64 * 1024);
+    state.cookie_secure = false;
+    state.upload_chunk_size_bytes = 1024 * 1024;
+    TestApp {
+        app: build_router(state),
+        _dir: dir,
+    }
+}
+
+struct Auth {
+    cookie: String,
+    csrf: String,
+}
+
+async fn login(app: &Router, username: &str, password: &str) -> Auth {
+    let response = send_json(
+        app,
+        Method::POST,
+        "/api/v1/admin/auth/login",
+        None,
+        None,
+        Some(json!({ "username": username, "password": password })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK, "login should succeed");
+    let set_cookie = response
+        .headers()
+        .get(header::SET_COOKIE)
+        .and_then(|value| value.to_str().ok())
+        .expect("set-cookie")
+        .to_owned();
+    let cookie = set_cookie
+        .split(';')
+        .next()
+        .expect("cookie pair")
+        .to_owned();
+    let json = body_json(response).await;
+    let csrf = json["data"]["csrf_token"]
+        .as_str()
+        .expect("csrf token")
+        .to_owned();
+    Auth { cookie, csrf }
+}
+
+async fn send_json(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    cookie: Option<&str>,
+    csrf: Option<&str>,
+    body: Option<Value>,
+) -> axum::response::Response {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("host", "localhost");
+    if let Some(cookie) = cookie {
+        builder = builder.header("cookie", cookie);
+    }
+    if let Some(csrf) = csrf {
+        builder = builder.header("x-csrf-token", csrf);
+    }
+    let body = match body {
+        Some(value) => {
+            builder = builder.header("content-type", "application/json");
+            Body::from(value.to_string())
+        }
+        None => Body::empty(),
+    };
+    app.clone()
+        .oneshot(builder.body(body).expect("request"))
+        .await
+        .expect("response")
+}
+
+async fn send_raw(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    auth: &Auth,
+    body: Vec<u8>,
+) -> axum::response::Response {
+    let request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("host", "localhost")
+        .header("cookie", &auth.cookie)
+        .header("x-csrf-token", &auth.csrf)
+        .header("content-type", "application/octet-stream")
+        .body(Body::from(body))
+        .expect("request");
+    app.clone().oneshot(request).await.expect("response")
+}
+
+async fn send_get(app: &Router, uri: &str) -> axum::response::Response {
+    let request = Request::builder()
+        .uri(uri)
+        .header("host", "localhost")
+        .body(Body::empty())
+        .expect("request");
+    app.clone().oneshot(request).await.expect("response")
+}
+
+async fn body_json(response: axum::response::Response) -> Value {
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
+    serde_json::from_slice(&bytes).expect("json body")
+}
+
+async fn body_bytes(response: axum::response::Response) -> Vec<u8> {
+    response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes()
+        .to_vec()
+}
+
+fn sample_data(len: usize) -> Vec<u8> {
+    (0..len).map(|index| (index % 251) as u8).collect()
+}
+
+#[tokio::test]
+async fn auth_csrf_and_password_flow() {
+    let test = test_app().await;
+    let app = &test.app;
+
+    // Protected endpoint without session -> 401.
+    let response = send_json(app, Method::GET, "/api/v1/admin/products", None, None, None).await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let json = body_json(response).await;
+    assert_eq!(json["error"]["code"], "UNAUTHORIZED");
+
+    // Wrong password -> 401.
+    let response = send_json(
+        app,
+        Method::POST,
+        "/api/v1/admin/auth/login",
+        None,
+        None,
+        Some(json!({ "username": ADMIN_USER, "password": "wrong-password-1" })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    let auth = login(app, ADMIN_USER, ADMIN_PASSWORD).await;
+
+    // GET me works with session cookie.
+    let response = send_json(
+        app,
+        Method::GET,
+        "/api/v1/admin/auth/me",
+        Some(&auth.cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let json = body_json(response).await;
+    assert_eq!(json["data"]["admin"]["username"], ADMIN_USER);
+    assert_eq!(json["data"]["csrf_token"], auth.csrf);
+
+    // Unsafe request without CSRF token -> 403 CSRF_INVALID.
+    let response = send_json(
+        app,
+        Method::POST,
+        "/api/v1/admin/categories",
+        Some(&auth.cookie),
+        None,
+        Some(json!({ "slug": "tools", "name": "工具" })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(body_json(response).await["error"]["code"], "CSRF_INVALID");
+
+    // With CSRF token -> succeeds.
+    let response = send_json(
+        app,
+        Method::POST,
+        "/api/v1/admin/categories",
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({ "slug": "tools", "name": "工具", "sort_order": 2 })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let category = body_json(response).await;
+    assert_eq!(category["data"]["slug"], "tools");
+
+    // Duplicate category slug -> 409.
+    let response = send_json(
+        app,
+        Method::POST,
+        "/api/v1/admin/categories",
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({ "slug": "tools", "name": "重复" })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+
+    // Password change: wrong current rejected; valid change invalidates other sessions.
+    let other_auth = login(app, ADMIN_USER, ADMIN_PASSWORD).await;
+    let response = send_json(
+        app,
+        Method::PUT,
+        "/api/v1/admin/auth/password",
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({ "current_password": "nope-nope-123", "new_password": "NewAdmin123456" })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let response = send_json(
+        app,
+        Method::PUT,
+        "/api/v1/admin/auth/password",
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({ "current_password": ADMIN_PASSWORD, "new_password": "NewAdmin123456" })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+    // Other session was revoked.
+    let response = send_json(
+        app,
+        Method::GET,
+        "/api/v1/admin/products",
+        Some(&other_auth.cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    // Old password fails, new password works.
+    let response = send_json(
+        app,
+        Method::POST,
+        "/api/v1/admin/auth/login",
+        None,
+        None,
+        Some(json!({ "username": ADMIN_USER, "password": ADMIN_PASSWORD })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let new_auth = login(app, ADMIN_USER, "NewAdmin123456").await;
+
+    // Logout revokes the session.
+    let response = send_json(
+        app,
+        Method::POST,
+        "/api/v1/admin/auth/logout",
+        Some(&new_auth.cookie),
+        Some(&new_auth.csrf),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let response = send_json(
+        app,
+        Method::GET,
+        "/api/v1/admin/auth/me",
+        Some(&new_auth.cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn chunked_upload_checksum_resume_and_cancel() {
+    let test = test_app().await;
+    let app = &test.app;
+    let auth = login(app, ADMIN_USER, ADMIN_PASSWORD).await;
+
+    let data = sample_data(1024 * 1024 + 700 * 1024);
+    let sha = sha256_hex(&data);
+    let chunk_size = 1024 * 1024;
+
+    // Init upload with two chunks.
+    let response = send_json(
+        app,
+        Method::POST,
+        "/api/v1/admin/uploads/init",
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({
+            "filename": "fw-1.3.0.bin",
+            "content_type": "application/octet-stream",
+            "size_bytes": data.len(),
+            "sha256": sha,
+            "chunk_size": chunk_size,
+            "purpose": "artifact"
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let init = body_json(response).await;
+    let upload_id = init["data"]["upload_id"]
+        .as_str()
+        .expect("upload id")
+        .to_owned();
+    assert_eq!(init["data"]["total_chunks"], 2);
+
+    // Wrong chunk length is rejected.
+    let response = send_raw(
+        app,
+        Method::PUT,
+        &format!("/api/v1/admin/uploads/{upload_id}/chunks/0"),
+        &auth,
+        vec![0u8; 10],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Upload chunk 0 (1 MiB exceeds the 64 KiB global JSON limit, proving the
+    // route-specific body limit applies) and check resume progress.
+    let response = send_raw(
+        app,
+        Method::PUT,
+        &format!("/api/v1/admin/uploads/{upload_id}/chunks/0"),
+        &auth,
+        data[..chunk_size].to_vec(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+    let response = send_json(
+        app,
+        Method::GET,
+        &format!("/api/v1/admin/uploads/{upload_id}"),
+        Some(&auth.cookie),
+        None,
+        None,
+    )
+    .await;
+    let status = body_json(response).await;
+    assert_eq!(status["data"]["uploaded_chunks"], json!([0]));
+
+    // Missing chunk 1 -> complete fails with missing_chunk details.
+    let response = send_json(
+        app,
+        Method::POST,
+        &format!("/api/v1/admin/uploads/{upload_id}/complete"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body = body_json(response).await;
+    assert_eq!(body["error"]["details"]["missing_chunk"], 1);
+
+    // Upload remaining chunk, complete, verify idempotency and content.
+    let response = send_raw(
+        app,
+        Method::PUT,
+        &format!("/api/v1/admin/uploads/{upload_id}/chunks/1"),
+        &auth,
+        data[chunk_size..].to_vec(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+    let response = send_json(
+        app,
+        Method::POST,
+        &format!("/api/v1/admin/uploads/{upload_id}/complete"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let completed = body_json(response).await;
+    let file_id = completed["data"]["id"]
+        .as_str()
+        .expect("file id")
+        .to_owned();
+    assert_eq!(completed["data"]["sha256"], sha);
+    assert_eq!(completed["data"]["visibility"], "private");
+
+    // Complete again returns the same file id.
+    let response = send_json(
+        app,
+        Method::POST,
+        &format!("/api/v1/admin/uploads/{upload_id}/complete"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body_json(response).await["data"]["id"], file_id);
+
+    // Admin can download the private file; public cannot.
+    let response = send_json(
+        app,
+        Method::GET,
+        &format!("/api/v1/admin/files/{file_id}"),
+        Some(&auth.cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body_bytes(response).await, data);
+
+    let response = send_get(app, &format!("/api/v1/public/files/{file_id}")).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    // Checksum mismatch flow keeps the session retryable and allows cancel.
+    let bad_sha = "0".repeat(64);
+    let response = send_json(
+        app,
+        Method::POST,
+        "/api/v1/admin/uploads/init",
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({
+            "filename": "bad.bin",
+            "size_bytes": chunk_size,
+            "sha256": bad_sha,
+            "chunk_size": chunk_size,
+            "purpose": "artifact"
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bad_id = body_json(response).await["data"]["upload_id"]
+        .as_str()
+        .expect("upload id")
+        .to_owned();
+    let response = send_raw(
+        app,
+        Method::PUT,
+        &format!("/api/v1/admin/uploads/{bad_id}/chunks/0"),
+        &auth,
+        sample_data(chunk_size),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let response = send_json(
+        app,
+        Method::POST,
+        &format!("/api/v1/admin/uploads/{bad_id}/complete"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        body_json(response).await["error"]["code"],
+        "CHECKSUM_MISMATCH"
+    );
+    let response = send_json(
+        app,
+        Method::DELETE,
+        &format!("/api/v1/admin/uploads/{bad_id}"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn product_channels_releases_publish_and_public_download_flow() {
+    let test = test_app().await;
+    let app = &test.app;
+    let auth = login(app, ADMIN_USER, ADMIN_PASSWORD).await;
+
+    // Create a product with tags.
+    let response = send_json(
+        app,
+        Method::POST,
+        "/api/v1/admin/products",
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({
+            "slug": "fw-demo",
+            "name": "演示固件",
+            "type": "firmware",
+            "summary": "一款演示固件",
+            "description_md": "# 演示固件\n\n详细说明",
+            "tags": ["Linux", "工具", "linux"],
+            "featured": false
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let product = body_json(response).await;
+    let product_id = product["data"]["id"]
+        .as_str()
+        .expect("product id")
+        .to_owned();
+    assert_eq!(product["data"]["status"], "draft");
+    assert_eq!(product["data"]["tags"], json!(["linux", "工具"]));
+    assert!(product["data"]["app_key"]
+        .as_str()
+        .expect("app key")
+        .starts_with("ak_"));
+    assert!(product.get("app_secret").is_none());
+
+    // Duplicate slug -> 409.
+    let response = send_json(
+        app,
+        Method::POST,
+        "/api/v1/admin/products",
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({ "slug": "fw-demo", "name": "重复", "type": "firmware" })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+
+    // Default channel was created automatically.
+    let response = send_json(
+        app,
+        Method::GET,
+        &format!("/api/v1/admin/products/{product_id}/channels"),
+        Some(&auth.cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let channels = body_json(response).await;
+    let stable_id = channels["data"]["items"][0]["id"]
+        .as_str()
+        .expect("channel id")
+        .to_owned();
+    assert_eq!(channels["data"]["items"][0]["slug"], "stable");
+    assert_eq!(channels["data"]["items"][0]["is_default"], true);
+
+    // Channel default invariants.
+    let response = send_json(
+        app,
+        Method::POST,
+        &format!("/api/v1/admin/products/{product_id}/channels"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({ "slug": "beta", "name": "测试版", "is_default": false })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let beta_id = body_json(response).await["data"]["id"]
+        .as_str()
+        .expect("beta id")
+        .to_owned();
+    // Cannot unset the only default channel.
+    let response = send_json(
+        app,
+        Method::PUT,
+        &format!("/api/v1/admin/channels/{stable_id}"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({ "slug": "stable", "name": "稳定版", "is_default": false })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    // Setting beta as default clears stable default; then beta cannot be deleted.
+    let response = send_json(
+        app,
+        Method::PUT,
+        &format!("/api/v1/admin/channels/{beta_id}"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({ "slug": "beta", "name": "测试版", "is_default": true })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = send_json(
+        app,
+        Method::DELETE,
+        &format!("/api/v1/admin/channels/{beta_id}"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    // Switch default back to stable for the rest of the flow.
+    let response = send_json(
+        app,
+        Method::PUT,
+        &format!("/api/v1/admin/channels/{stable_id}"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({ "slug": "stable", "name": "稳定版", "is_default": true })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    // Create an artifact file through the upload API.
+    let data = sample_data(1500 * 1024);
+    let sha = sha256_hex(&data);
+    let chunk_size = 1024 * 1024;
+    let response = send_json(
+        app,
+        Method::POST,
+        "/api/v1/admin/uploads/init",
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({
+            "filename": "fw-demo-1.2.0.bin",
+            "content_type": "application/octet-stream",
+            "size_bytes": data.len(),
+            "sha256": sha,
+            "chunk_size": chunk_size,
+            "purpose": "artifact"
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let upload_id = body_json(response).await["data"]["upload_id"]
+        .as_str()
+        .expect("upload id")
+        .to_owned();
+    for (index, chunk) in data.chunks(chunk_size as usize).enumerate() {
+        let response = send_raw(
+            app,
+            Method::PUT,
+            &format!("/api/v1/admin/uploads/{upload_id}/chunks/{index}"),
+            &auth,
+            chunk.to_vec(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    }
+    let response = send_json(
+        app,
+        Method::POST,
+        &format!("/api/v1/admin/uploads/{upload_id}/complete"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let file_id = body_json(response).await["data"]["id"]
+        .as_str()
+        .expect("file id")
+        .to_owned();
+
+    // Invalid semver rejected.
+    let response = send_json(
+        app,
+        Method::POST,
+        &format!("/api/v1/admin/products/{product_id}/releases"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({
+            "channel_id": stable_id,
+            "version": "v1.2.0",
+            "platform": "firmware",
+            "arch": "arm64"
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Create release draft with artifact.
+    let response = send_json(
+        app,
+        Method::POST,
+        &format!("/api/v1/admin/products/{product_id}/releases"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({
+            "channel_id": stable_id,
+            "version": "1.2.0",
+            "platform": "firmware",
+            "arch": "arm64",
+            "title": "1.2.0 稳定版",
+            "notes_md": "## 更新\n- 首个版本",
+            "rollout_percent": 100,
+            "artifacts": [{
+                "file_id": file_id,
+                "name": "fw-demo-1.2.0.bin",
+                "kind": "firmware"
+            }]
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let release = body_json(response).await;
+    let release_id = release["data"]["id"]
+        .as_str()
+        .expect("release id")
+        .to_owned();
+    assert_eq!(release["data"]["status"], "draft");
+    assert_eq!(release["data"]["artifacts"][0]["sha256"], sha);
+
+    // Duplicate version -> 409.
+    let response = send_json(
+        app,
+        Method::POST,
+        &format!("/api/v1/admin/products/{product_id}/releases"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({
+            "channel_id": stable_id,
+            "version": "1.2.0",
+            "platform": "firmware",
+            "arch": "arm64"
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+
+    // Draft release with no artifacts cannot be published; draft can be deleted.
+    let response = send_json(
+        app,
+        Method::POST,
+        &format!("/api/v1/admin/products/{product_id}/releases"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({
+            "channel_id": stable_id,
+            "version": "2.0.0",
+            "platform": "firmware",
+            "arch": "arm64"
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let empty_release_id = body_json(response).await["data"]["id"]
+        .as_str()
+        .expect("release id")
+        .to_owned();
+    let response = send_json(
+        app,
+        Method::POST,
+        &format!("/api/v1/admin/releases/{empty_release_id}/publish"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        body_json(response).await["error"]["code"],
+        "RELEASE_INCOMPLETE"
+    );
+    let response = send_json(
+        app,
+        Method::DELETE,
+        &format!("/api/v1/admin/releases/{empty_release_id}"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+    // Product cannot be published without cover or published release.
+    let response = send_json(
+        app,
+        Method::POST,
+        &format!("/api/v1/admin/products/{product_id}/publish"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Before release publish, artifact file stays private and public endpoint 404s.
+    let response = send_get(app, &format!("/api/v1/public/files/{file_id}")).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    // Publish release -> artifact becomes public.
+    let response = send_json(
+        app,
+        Method::POST,
+        &format!("/api/v1/admin/releases/{release_id}/publish"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body_json(response).await["data"]["status"], "published");
+
+    // Publishing the product now succeeds.
+    let response = send_json(
+        app,
+        Method::POST,
+        &format!("/api/v1/admin/products/{product_id}/publish"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let published = body_json(response).await;
+    assert_eq!(published["data"]["status"], "published");
+    assert!(published["data"]["published_at"].as_i64().is_some());
+
+    // Public home lists the product.
+    let response = send_get(app, "/api/v1/public/home").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let home = body_json(response).await;
+    assert_eq!(home["data"]["latest"][0]["slug"], "fw-demo");
+    assert_eq!(home["data"]["latest"][0]["latest_version"], "1.2.0");
+    assert_eq!(home["data"]["latest"][0]["tags"], json!(["linux", "工具"]));
+
+    // Public list search works.
+    let response = send_get(
+        app,
+        "/api/v1/public/products?q=演示&type=firmware&sort=latest",
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let list = body_json(response).await;
+    assert_eq!(list["data"]["items"][0]["slug"], "fw-demo");
+    assert_eq!(list["meta"]["pagination"]["total"], 1);
+
+    // Public detail.
+    let response = send_get(app, "/api/v1/public/products/fw-demo").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let detail = body_json(response).await;
+    assert_eq!(detail["data"]["name"], "演示固件");
+    assert_eq!(detail["data"]["releases_summary"][0]["version"], "1.2.0");
+
+    // Public releases list includes download URL.
+    let response = send_get(app, "/api/v1/public/products/fw-demo/releases").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let releases = body_json(response).await;
+    assert_eq!(releases["data"]["items"][0]["version"], "1.2.0");
+    let download_url = releases["data"]["items"][0]["artifacts"][0]["download_url"]
+        .as_str()
+        .expect("download url")
+        .to_owned();
+    assert_eq!(
+        download_url,
+        format!("/api/v1/public/files/{file_id}?download=1")
+    );
+
+    // Public file download returns original bytes; Range works; download increments count.
+    let response = send_get(app, &format!("/api/v1/public/files/{file_id}")).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body_bytes(response).await, data);
+
+    let request = Request::builder()
+        .uri(format!("/api/v1/public/files/{file_id}"))
+        .header("host", "localhost")
+        .header("range", "bytes=0-3")
+        .body(Body::empty())
+        .expect("request");
+    let response = app.clone().oneshot(request).await.expect("response");
+    assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(body_bytes(response).await, data[..4].to_vec());
+
+    let response = send_get(app, &download_url).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let response_admin = send_json(
+        app,
+        Method::GET,
+        &format!("/api/v1/admin/products/{product_id}"),
+        Some(&auth.cookie),
+        None,
+        None,
+    )
+    .await;
+    let admin_product = body_json(response_admin).await;
+    assert_eq!(admin_product["data"]["download_count"], 1);
+
+    // Yank release; public releases endpoint no longer lists it.
+    let response = send_json(
+        app,
+        Method::POST,
+        &format!("/api/v1/admin/releases/{release_id}/yank"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body_json(response).await["data"]["status"], "yanked");
+    let response = send_get(app, "/api/v1/public/products/fw-demo/releases").await;
+    let releases = body_json(response).await;
+    assert_eq!(
+        releases["data"]["items"].as_array().expect("array").len(),
+        0
+    );
+
+    // Unpublish hides product from public endpoints.
+    let response = send_json(
+        app,
+        Method::POST,
+        &format!("/api/v1/admin/products/{product_id}/unpublish"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = send_get(app, "/api/v1/public/products/fw-demo").await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    // Settings read/update and audit logs.
+    let response = send_json(
+        app,
+        Method::GET,
+        "/api/v1/admin/settings",
+        Some(&auth.cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        body_json(response).await["data"]["values"]["site.name"],
+        "AppHub"
+    );
+
+    let response = send_json(
+        app,
+        Method::PUT,
+        "/api/v1/admin/settings",
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({ "values": { "site.name": "Test Hub", "hot.gravity": 2.0 } })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let settings = body_json(response).await;
+    assert_eq!(settings["data"]["values"]["site.name"], "Test Hub");
+    assert_eq!(settings["data"]["values"]["hot.gravity"], 2.0);
+
+    let response = send_json(
+        app,
+        Method::GET,
+        "/api/v1/admin/audit-logs?page=1&page_size=100",
+        Some(&auth.cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let audits = body_json(response).await;
+    let actions: Vec<String> = audits["data"]["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .filter_map(|item| item["action"].as_str().map(str::to_owned))
+        .collect();
+    assert!(actions.contains(&"product.create".to_owned()));
+    assert!(actions.contains(&"upload.complete".to_owned()));
+    assert!(actions.contains(&"release.publish".to_owned()));
+    assert!(actions.contains(&"settings.update".to_owned()));
+}
+
+#[tokio::test]
+async fn product_update_media_and_featured_endpoints() {
+    let test = test_app().await;
+    let app = &test.app;
+    let auth = login(app, ADMIN_USER, ADMIN_PASSWORD).await;
+
+    let response = send_json(
+        app,
+        Method::POST,
+        "/api/v1/admin/products",
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({
+            "slug": "pc-tool",
+            "name": "PC 工具",
+            "type": "pc"
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let product_id = body_json(response).await["data"]["id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+
+    // Update basic fields and tags.
+    let response = send_json(
+        app,
+        Method::PUT,
+        &format!("/api/v1/admin/products/{product_id}"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({
+            "name": "PC 工具 Pro",
+            "type": "pc",
+            "summary": "更新后的简介",
+            "description_md": "新详情",
+            "tags": ["Windows"],
+            "featured": true,
+            "featured_rank": 3
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let updated = body_json(response).await;
+    assert_eq!(updated["data"]["name"], "PC 工具 Pro");
+    assert_eq!(updated["data"]["tags"], json!(["windows"]));
+    assert_eq!(updated["data"]["featured"], true);
+    assert_eq!(updated["data"]["featured_rank"], 3);
+
+    // Invalid type rejected.
+    let response = send_json(
+        app,
+        Method::PUT,
+        &format!("/api/v1/admin/products/{product_id}"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({ "name": "x", "type": "unknown" })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Featured toggle endpoint.
+    let response = send_json(
+        app,
+        Method::PUT,
+        &format!("/api/v1/admin/products/{product_id}/featured"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({ "featured": false, "featured_rank": 0 })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body_json(response).await["data"]["featured"], false);
+
+    // Archive via DELETE.
+    let response = send_json(
+        app,
+        Method::DELETE,
+        &format!("/api/v1/admin/products/{product_id}"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let response = send_json(
+        app,
+        Method::GET,
+        &format!("/api/v1/admin/products/{product_id}"),
+        Some(&auth.cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(body_json(response).await["data"]["status"], "archived");
+}

@@ -1,0 +1,544 @@
+use super::{like_pattern, pagination};
+use crate::models::*;
+use crate::{DbAccess, DbError, DbRow, DbValue};
+
+const PRODUCT_COLUMNS: &str = "id, slug, name, summary, description_md, type, status, \
+category_id, cover_file_id, video_file_id, video_poster_file_id, featured, featured_rank, \
+app_key, app_secret, signing_public_key, require_client_signature, like_count, view_count, \
+download_count, hot_score, published_at, created_at, updated_at";
+
+fn map_product(row: DbRow) -> Result<Product, DbError> {
+    Ok(Product {
+        id: row.string("id")?,
+        slug: row.string("slug")?,
+        name: row.string("name")?,
+        summary: row.string("summary")?,
+        description_md: row.string("description_md")?,
+        product_type: row.string("type")?,
+        status: row.string("status")?,
+        category_id: row.opt_string("category_id")?,
+        cover_file_id: row.opt_string("cover_file_id")?,
+        video_file_id: row.opt_string("video_file_id")?,
+        video_poster_file_id: row.opt_string("video_poster_file_id")?,
+        featured: row.bool("featured")?,
+        featured_rank: row.i64("featured_rank")?,
+        app_key: row.string("app_key")?,
+        app_secret: row.string("app_secret")?,
+        signing_public_key: row.opt_string("signing_public_key")?,
+        require_client_signature: row.bool("require_client_signature")?,
+        like_count: row.i64("like_count")?,
+        view_count: row.i64("view_count")?,
+        download_count: row.i64("download_count")?,
+        hot_score: row.f64("hot_score")?,
+        published_at: row.opt_i64("published_at")?,
+        created_at: row.i64("created_at")?,
+        updated_at: row.i64("updated_at")?,
+    })
+}
+
+fn map_media(row: DbRow) -> Result<ProductMedia, DbError> {
+    Ok(ProductMedia {
+        id: row.string("id")?,
+        product_id: row.string("product_id")?,
+        kind: row.string("kind")?,
+        file_id: row.string("file_id")?,
+        poster_file_id: row.opt_string("poster_file_id")?,
+        alt_text: row.string("alt_text")?,
+        sort_order: row.i64("sort_order")?,
+        created_at: row.i64("created_at")?,
+        updated_at: row.i64("updated_at")?,
+    })
+}
+
+pub async fn create_product<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    new: &NewProduct,
+    tags: &[String],
+) -> Result<Product, DbError> {
+    exec.execute(
+        "INSERT INTO products \
+         (id, slug, name, summary, description_md, type, status, category_id, cover_file_id, \
+          video_file_id, video_poster_file_id, featured, featured_rank, app_key, app_secret, \
+          created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        &[
+            DbValue::text(&new.id),
+            DbValue::text(&new.slug),
+            DbValue::text(&new.name),
+            DbValue::text(&new.summary),
+            DbValue::text(&new.description_md),
+            DbValue::text(&new.product_type),
+            DbValue::text_opt(new.category_id.clone()),
+            DbValue::text_opt(new.cover_file_id.clone()),
+            DbValue::text_opt(new.video_file_id.clone()),
+            DbValue::text_opt(new.video_poster_file_id.clone()),
+            DbValue::bool(new.featured),
+            DbValue::int(new.featured_rank),
+            DbValue::text(&new.app_key),
+            DbValue::text(&new.app_secret),
+            DbValue::int(new.now),
+            DbValue::int(new.now),
+        ],
+    )
+    .await?;
+    replace_product_tags(exec, &new.id, tags).await?;
+    Ok(Product {
+        id: new.id.clone(),
+        slug: new.slug.clone(),
+        name: new.name.clone(),
+        summary: new.summary.clone(),
+        description_md: new.description_md.clone(),
+        product_type: new.product_type.clone(),
+        status: "draft".to_owned(),
+        category_id: new.category_id.clone(),
+        cover_file_id: new.cover_file_id.clone(),
+        video_file_id: new.video_file_id.clone(),
+        video_poster_file_id: new.video_poster_file_id.clone(),
+        featured: new.featured,
+        featured_rank: new.featured_rank,
+        app_key: new.app_key.clone(),
+        app_secret: new.app_secret.clone(),
+        signing_public_key: None,
+        require_client_signature: false,
+        like_count: 0,
+        view_count: 0,
+        download_count: 0,
+        hot_score: 0.0,
+        published_at: None,
+        created_at: new.now,
+        updated_at: new.now,
+    })
+}
+
+pub async fn get_product<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    id: &str,
+) -> Result<Option<Product>, DbError> {
+    let sql = format!("SELECT {PRODUCT_COLUMNS} FROM products WHERE id = ?");
+    let row = exec.fetch_optional(&sql, &[DbValue::text(id)]).await?;
+    row.map(map_product).transpose()
+}
+
+pub async fn get_product_by_slug<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    slug: &str,
+) -> Result<Option<Product>, DbError> {
+    let sql = format!("SELECT {PRODUCT_COLUMNS} FROM products WHERE slug = ?");
+    let row = exec.fetch_optional(&sql, &[DbValue::text(slug)]).await?;
+    row.map(map_product).transpose()
+}
+
+pub async fn update_product<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    id: &str,
+    update: &UpdateProductRow,
+) -> Result<u64, DbError> {
+    exec.execute(
+        "UPDATE products SET name = ?, summary = ?, description_md = ?, type = ?, \
+         category_id = ?, cover_file_id = ?, video_file_id = ?, video_poster_file_id = ?, \
+         featured = ?, featured_rank = ?, updated_at = ? WHERE id = ?",
+        &[
+            DbValue::text(&update.name),
+            DbValue::text(&update.summary),
+            DbValue::text(&update.description_md),
+            DbValue::text(&update.product_type),
+            DbValue::text_opt(update.category_id.clone()),
+            DbValue::text_opt(update.cover_file_id.clone()),
+            DbValue::text_opt(update.video_file_id.clone()),
+            DbValue::text_opt(update.video_poster_file_id.clone()),
+            DbValue::bool(update.featured),
+            DbValue::int(update.featured_rank),
+            DbValue::int(update.updated_at),
+            DbValue::text(id),
+        ],
+    )
+    .await
+}
+
+pub async fn replace_product_tags<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    product_id: &str,
+    tags: &[String],
+) -> Result<(), DbError> {
+    exec.execute(
+        "DELETE FROM product_tags WHERE product_id = ?",
+        &[DbValue::text(product_id)],
+    )
+    .await?;
+    for tag in tags {
+        exec.execute(
+            "INSERT INTO product_tags (product_id, tag) VALUES (?, ?)",
+            &[DbValue::text(product_id), DbValue::text(tag)],
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+pub async fn list_product_tags<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    product_id: &str,
+) -> Result<Vec<String>, DbError> {
+    let rows = exec
+        .fetch_all(
+            "SELECT tag FROM product_tags WHERE product_id = ? ORDER BY tag ASC",
+            &[DbValue::text(product_id)],
+        )
+        .await?;
+    rows.into_iter().map(|row| row.string("tag")).collect()
+}
+
+fn build_where(filter: &ProductFilter, public_only: bool) -> (String, Vec<DbValue>) {
+    let mut conditions: Vec<&str> = Vec::new();
+    let mut args: Vec<DbValue> = Vec::new();
+
+    if public_only {
+        conditions.push("status = 'published'");
+    } else if let Some(status) = filter.status.as_deref().filter(|value| !value.is_empty()) {
+        conditions.push("status = ?");
+        args.push(DbValue::text(status));
+    }
+
+    if let Some(q) = filter.q.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
+        conditions.push("(LOWER(name) LIKE ? ESCAPE '!' OR LOWER(summary) LIKE ? ESCAPE '!')");
+        let pattern = like_pattern(&q.to_lowercase());
+        args.push(DbValue::text(pattern.clone()));
+        args.push(DbValue::text(pattern));
+    }
+    if let Some(product_type) = filter.product_type.as_deref().filter(|v| !v.is_empty()) {
+        conditions.push("type = ?");
+        args.push(DbValue::text(product_type));
+    }
+    if let Some(featured) = filter.featured {
+        conditions.push("featured = ?");
+        args.push(DbValue::bool(featured));
+    }
+    if let Some(category_id) = filter.category_id.as_deref().filter(|v| !v.is_empty()) {
+        conditions.push("category_id = ?");
+        args.push(DbValue::text(category_id));
+    }
+    if let Some(tag) = filter
+        .tag
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        conditions.push("id IN (SELECT product_id FROM product_tags WHERE tag = ?)");
+        args.push(DbValue::text(tag.to_lowercase()));
+    }
+
+    let clause = if conditions.is_empty() {
+        String::new()
+    } else {
+        format!(" WHERE {}", conditions.join(" AND "))
+    };
+    (clause, args)
+}
+
+fn order_clause(sort: Option<&str>, public_only: bool) -> &'static str {
+    if public_only {
+        match sort {
+            Some("hot") => "hot_score DESC, COALESCE(published_at, 0) DESC, id DESC",
+            Some("likes") => "like_count DESC, COALESCE(published_at, 0) DESC, id DESC",
+            Some("views") => "view_count DESC, COALESCE(published_at, 0) DESC, id DESC",
+            Some("downloads") => "download_count DESC, COALESCE(published_at, 0) DESC, id DESC",
+            _ => "COALESCE(published_at, 0) DESC, created_at DESC, id DESC",
+        }
+    } else {
+        match sort {
+            Some("created") => "created_at DESC, id DESC",
+            Some("name") => "name ASC, id ASC",
+            _ => "updated_at DESC, created_at DESC, id DESC",
+        }
+    }
+}
+
+async fn query_products<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    filter: &ProductFilter,
+    public_only: bool,
+) -> Result<(Vec<Product>, i64), DbError> {
+    let (page, page_size) = pagination(filter.page, filter.page_size);
+    let (where_clause, args) = build_where(filter, public_only);
+
+    let total = exec
+        .fetch_one(
+            &format!("SELECT COUNT(*) AS count FROM products{where_clause}"),
+            &args,
+        )
+        .await?
+        .i64("count")?;
+
+    let mut query_args = args;
+    query_args.push(DbValue::int(page_size));
+    query_args.push(DbValue::int((page - 1) * page_size));
+    let order = order_clause(filter.sort.as_deref(), public_only);
+    let sql = format!(
+        "SELECT {PRODUCT_COLUMNS} FROM products{where_clause} ORDER BY {order} LIMIT ? OFFSET ?"
+    );
+    let rows = exec.fetch_all(&sql, &query_args).await?;
+    let items = rows
+        .into_iter()
+        .map(map_product)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((items, total))
+}
+
+pub async fn list_admin_products<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    filter: &ProductFilter,
+) -> Result<(Vec<Product>, i64), DbError> {
+    query_products(exec, filter, false).await
+}
+
+pub async fn list_public_products<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    filter: &ProductFilter,
+) -> Result<(Vec<Product>, i64), DbError> {
+    query_products(exec, filter, true).await
+}
+
+async fn fetch_simple_products<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    where_clause: &str,
+    order: &str,
+    limit: i64,
+) -> Result<Vec<Product>, DbError> {
+    let sql = format!(
+        "SELECT {PRODUCT_COLUMNS} FROM products WHERE status = 'published' AND {where_clause} \
+         ORDER BY {order} LIMIT ?"
+    );
+    let rows = exec
+        .fetch_all(&sql, &[DbValue::int(limit.clamp(1, 50))])
+        .await?;
+    rows.into_iter().map(map_product).collect()
+}
+
+pub async fn home_products<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    limit: i64,
+) -> Result<HomeProducts, DbError> {
+    let featured = home_featured_products(exec, limit).await?;
+    let latest = fetch_simple_products(
+        exec,
+        "1 = 1",
+        "COALESCE(published_at, 0) DESC, created_at DESC",
+        limit,
+    )
+    .await?;
+    let hot = fetch_simple_products(
+        exec,
+        "1 = 1",
+        "hot_score DESC, COALESCE(published_at, 0) DESC, id DESC",
+        limit,
+    )
+    .await?;
+    Ok(HomeProducts {
+        featured,
+        latest,
+        hot,
+    })
+}
+
+// The featured query uses a parameter for `featured = ?` but fetch_simple_products
+// binds only the limit. Keep a dedicated implementation to avoid mismatched binds.
+pub async fn home_featured_products<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    limit: i64,
+) -> Result<Vec<Product>, DbError> {
+    let sql = format!(
+        "SELECT {PRODUCT_COLUMNS} FROM products WHERE status = 'published' AND featured = ? \
+         ORDER BY featured_rank ASC, COALESCE(published_at, 0) DESC, id DESC LIMIT ?"
+    );
+    let rows = exec
+        .fetch_all(
+            &sql,
+            &[DbValue::bool(true), DbValue::int(limit.clamp(1, 50))],
+        )
+        .await?;
+    rows.into_iter().map(map_product).collect()
+}
+
+pub async fn publish_product<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    id: &str,
+    now: i64,
+) -> Result<u64, DbError> {
+    exec.execute(
+        "UPDATE products SET status = 'published', published_at = ?, updated_at = ? WHERE id = ?",
+        &[DbValue::int(now), DbValue::int(now), DbValue::text(id)],
+    )
+    .await
+}
+
+pub async fn unpublish_product<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    id: &str,
+    now: i64,
+) -> Result<u64, DbError> {
+    exec.execute(
+        "UPDATE products SET status = 'draft', updated_at = ? WHERE id = ?",
+        &[DbValue::int(now), DbValue::text(id)],
+    )
+    .await
+}
+
+pub async fn archive_product<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    id: &str,
+    now: i64,
+) -> Result<u64, DbError> {
+    exec.execute(
+        "UPDATE products SET status = 'archived', updated_at = ? WHERE id = ?",
+        &[DbValue::int(now), DbValue::text(id)],
+    )
+    .await
+}
+
+pub async fn update_product_featured<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    id: &str,
+    featured: bool,
+    featured_rank: i64,
+    now: i64,
+) -> Result<u64, DbError> {
+    exec.execute(
+        "UPDATE products SET featured = ?, featured_rank = ?, updated_at = ? WHERE id = ?",
+        &[
+            DbValue::bool(featured),
+            DbValue::int(featured_rank),
+            DbValue::int(now),
+            DbValue::text(id),
+        ],
+    )
+    .await
+}
+
+pub async fn mark_product_assets_public<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    product_id: &str,
+    now: i64,
+) -> Result<(), DbError> {
+    exec.execute(
+        "UPDATE files SET visibility = 'public', updated_at = ? WHERE id IN ( \
+         SELECT cover_file_id FROM products WHERE id = ? AND cover_file_id IS NOT NULL \
+         UNION SELECT video_file_id FROM products WHERE id = ? AND video_file_id IS NOT NULL \
+         UNION SELECT video_poster_file_id FROM products WHERE id = ? \
+         AND video_poster_file_id IS NOT NULL \
+         UNION SELECT file_id FROM product_media WHERE product_id = ? \
+         UNION SELECT poster_file_id FROM product_media WHERE product_id = ? \
+         AND poster_file_id IS NOT NULL)",
+        &[
+            DbValue::int(now),
+            DbValue::text(product_id),
+            DbValue::text(product_id),
+            DbValue::text(product_id),
+            DbValue::text(product_id),
+            DbValue::text(product_id),
+        ],
+    )
+    .await?;
+    Ok(())
+}
+
+pub async fn product_has_published_release<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    product_id: &str,
+) -> Result<bool, DbError> {
+    let row = exec
+        .fetch_one(
+            "SELECT COUNT(*) AS count FROM releases WHERE product_id = ? AND status = 'published'",
+            &[DbValue::text(product_id)],
+        )
+        .await?;
+    Ok(row.i64("count")? > 0)
+}
+
+pub async fn latest_version_for_product<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    product_id: &str,
+) -> Result<Option<String>, DbError> {
+    let row = exec
+        .fetch_optional(
+            "SELECT r.version FROM releases r JOIN channels c ON c.id = r.channel_id \
+             WHERE r.product_id = ? AND r.status = 'published' AND c.is_default = ? \
+             ORDER BY COALESCE(r.published_at, 0) DESC, r.created_at DESC LIMIT 1",
+            &[DbValue::text(product_id), DbValue::bool(true)],
+        )
+        .await?;
+    row.map(|row| row.string("version")).transpose()
+}
+
+pub async fn release_summaries<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    product_id: &str,
+) -> Result<Vec<ReleaseSummary>, DbError> {
+    let rows = exec
+        .fetch_all(
+            "SELECT c.slug AS channel_slug, r.version, r.platform, r.arch, r.published_at \
+             FROM releases r JOIN channels c ON c.id = r.channel_id \
+             WHERE r.product_id = ? AND r.status = 'published' \
+             ORDER BY COALESCE(r.published_at, 0) DESC, r.created_at DESC LIMIT 50",
+            &[DbValue::text(product_id)],
+        )
+        .await?;
+    rows.into_iter()
+        .map(|row| {
+            Ok(ReleaseSummary {
+                channel_slug: row.string("channel_slug")?,
+                version: row.string("version")?,
+                platform: row.string("platform")?,
+                arch: row.string("arch")?,
+                published_at: row.opt_i64("published_at")?,
+            })
+        })
+        .collect()
+}
+
+pub async fn list_product_media<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    product_id: &str,
+) -> Result<Vec<ProductMedia>, DbError> {
+    let rows = exec
+        .fetch_all(
+            "SELECT id, product_id, kind, file_id, poster_file_id, alt_text, sort_order, \
+             created_at, updated_at FROM product_media WHERE product_id = ? \
+             ORDER BY sort_order ASC, created_at ASC, id ASC",
+            &[DbValue::text(product_id)],
+        )
+        .await?;
+    rows.into_iter().map(map_media).collect()
+}
+
+pub async fn replace_product_media<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    product_id: &str,
+    items: &[NewProductMedia],
+) -> Result<(), DbError> {
+    exec.execute(
+        "DELETE FROM product_media WHERE product_id = ?",
+        &[DbValue::text(product_id)],
+    )
+    .await?;
+    for item in items {
+        exec.execute(
+            "INSERT INTO product_media \
+             (id, product_id, kind, file_id, poster_file_id, alt_text, sort_order, \
+              created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            &[
+                DbValue::text(&item.id),
+                DbValue::text(&item.product_id),
+                DbValue::text(&item.kind),
+                DbValue::text(&item.file_id),
+                DbValue::text_opt(item.poster_file_id.clone()),
+                DbValue::text(&item.alt_text),
+                DbValue::int(item.sort_order),
+                DbValue::int(item.now),
+                DbValue::int(item.now),
+            ],
+        )
+        .await?;
+    }
+    Ok(())
+}

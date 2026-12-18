@@ -1,23 +1,248 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
+import { useQuery } from '@tanstack/vue-query'
+import { fetchProductDetail, fetchProductReleases } from '../../api/public'
+import { getErrorMessage } from '../../api/http'
+import { formatBytes, formatCount, formatDate } from '../../utils/format'
 
 const route = useRoute()
 const slug = computed(() => String(route.params.slug ?? ''))
+
+const detailQuery = useQuery({
+  queryKey: computed(() => ['public', 'product', slug.value]),
+  queryFn: () => fetchProductDetail(slug.value),
+})
+const releasesQuery = useQuery({
+  queryKey: computed(() => ['public', 'product', slug.value, 'releases']),
+  queryFn: () => fetchProductReleases(slug.value),
+})
+
+const product = computed(() => detailQuery.data.value?.data ?? null)
+const releases = computed(() => releasesQuery.data.value?.data.items ?? [])
+const errorMessage = computed(() =>
+  getErrorMessage(detailQuery.error.value ?? releasesQuery.error.value),
+)
+
+const typeLabels: Record<string, string> = {
+  firmware: '固件',
+  image: '镜像',
+  app: '手机 APP',
+  pc: 'PC 程序',
+  cli: 'CLI 程序',
+}
 </script>
 
 <template>
   <div class="container detail-shell">
-    <article class="detail-card">
-      <div class="eyebrow">Product Detail · {{ slug }}</div>
-      <h1>产品详情页</h1>
-      <p class="muted">
-        骨架路由已就绪。产品元数据、主视频/图库、Markdown 详情、点赞与版本下载将在里程碑 M2 接入。
-      </p>
-      <div class="hero__actions" style="margin-top: 24px">
-        <RouterLink :to="{ name: 'products' }" class="btn btn--primary">返回产品列表</RouterLink>
-        <RouterLink to="/" class="btn">回到首页</RouterLink>
+    <div v-if="detailQuery.isPending.value" class="empty-state">正在加载产品详情…</div>
+    <div v-else-if="detailQuery.isError.value" class="empty-state">
+      <strong>无法加载产品</strong>
+      <span class="error-text">{{ errorMessage }}</span>
+      <div style="margin-top: 16px">
+        <RouterLink :to="{ name: 'products' }" class="btn">返回产品列表</RouterLink>
       </div>
+    </div>
+
+    <article v-else-if="product" class="detail-card">
+      <div class="eyebrow">
+        {{ typeLabels[product.type] ?? product.type }}
+        <template v-if="product.latest_version"> · v{{ product.latest_version }}</template>
+      </div>
+      <h1>{{ product.name }}</h1>
+      <p class="muted" style="font-size: 16px">{{ product.summary }}</p>
+
+      <div class="detail-stats">
+        <span>♥ {{ formatCount(product.like_count) }}</span>
+        <span>◉ {{ formatCount(product.view_count) }}</span>
+        <span>↓ {{ formatCount(product.download_count) }}</span>
+        <span v-if="product.published_at">发布于 {{ formatDate(product.published_at) }}</span>
+      </div>
+
+      <div v-if="product.tags.length" class="detail-tags">
+        <span v-for="tag in product.tags" :key="tag" class="detail-tag">#{{ tag }}</span>
+      </div>
+
+      <div v-if="product.gallery.length" class="detail-gallery">
+        <figure v-for="(item, index) in product.gallery" :key="`${item.url}-${index}`">
+          <img
+            v-if="item.kind === 'image'"
+            :src="item.url"
+            :alt="item.alt || product.name"
+            loading="lazy"
+          />
+          <video
+            v-else
+            :src="item.url"
+            :poster="item.poster_url ?? undefined"
+            controls
+            preload="metadata"
+          />
+        </figure>
+      </div>
+
+      <section class="detail-section">
+        <h2>产品介绍</h2>
+        <pre class="detail-description">{{ product.description_md || '暂无详细介绍' }}</pre>
+      </section>
+
+      <section class="detail-section">
+        <h2>版本与下载</h2>
+        <div v-if="releasesQuery.isPending.value" class="muted">正在加载版本…</div>
+        <div v-else-if="!releases.length" class="empty-state">
+          <strong>暂无可下载版本</strong>
+          该产品尚未发布任何版本。
+        </div>
+        <div v-else class="release-list">
+          <article v-for="release in releases" :key="release.id" class="release-item">
+            <div class="release-item__head">
+              <div>
+                <strong>v{{ release.version }}</strong>
+                <span v-if="release.title" class="muted"> · {{ release.title }}</span>
+                <span class="muted" style="font-size: 12px">
+                  · {{ release.platform }} / {{ release.arch }}
+                </span>
+              </div>
+              <span class="eyebrow">{{ formatDate(release.published_at) }}</span>
+            </div>
+            <pre v-if="release.notes_md" class="release-notes">{{ release.notes_md }}</pre>
+            <ul class="artifact-list">
+              <li v-for="artifact in release.artifacts" :key="artifact.id">
+                <span class="artifact-name">{{ artifact.name }}</span>
+                <span class="muted">{{ formatBytes(artifact.size_bytes) }}</span>
+                <a :href="artifact.download_url" class="btn btn--accent artifact-download">下载</a>
+              </li>
+            </ul>
+          </article>
+        </div>
+      </section>
     </article>
   </div>
 </template>
+
+<style scoped>
+.detail-stats {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--color-ink-muted);
+  margin-top: 12px;
+}
+
+.detail-tags {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+.detail-tag {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  padding: 2px 8px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-sm);
+}
+
+.detail-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+  margin-top: 24px;
+}
+
+.detail-gallery figure {
+  margin: 0;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--color-ink);
+}
+
+.detail-gallery img,
+.detail-gallery video {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+}
+
+.detail-section {
+  margin-top: 32px;
+  padding-top: 24px;
+  border-top: 1px solid var(--color-line);
+}
+
+.detail-section h2 {
+  font-family: var(--font-display);
+  font-size: 24px;
+  margin: 0 0 12px;
+}
+
+.detail-description,
+.release-notes {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font-body);
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.release-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.release-item {
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  padding: 16px;
+  background: #fffdf8;
+}
+
+.release-item__head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  align-items: baseline;
+}
+
+.release-notes {
+  margin-top: 8px;
+  color: var(--color-ink-muted);
+}
+
+.artifact-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.artifact-list li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px dashed var(--color-line);
+}
+
+.artifact-name {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  flex: 1;
+  min-width: 160px;
+}
+
+.artifact-download {
+  padding: 4px 12px;
+  font-size: 12px;
+}
+</style>

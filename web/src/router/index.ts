@@ -51,8 +51,26 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'products',
         name: 'admin-products',
-        component: () => import('../views/admin/PlaceholderView.vue'),
+        component: () => import('../views/admin/ProductsView.vue'),
         meta: { title: '产品管理' },
+      },
+      {
+        path: 'products/new',
+        name: 'admin-product-new',
+        component: () => import('../views/admin/ProductEditView.vue'),
+        meta: { title: '新建产品' },
+      },
+      {
+        path: 'products/:id/edit',
+        name: 'admin-product-edit',
+        component: () => import('../views/admin/ProductEditView.vue'),
+        meta: { title: '编辑产品' },
+      },
+      {
+        path: 'products/:id/releases',
+        name: 'admin-product-releases',
+        component: () => import('../views/admin/ReleasesView.vue'),
+        meta: { title: '版本与发布' },
       },
       {
         path: 'ads',
@@ -75,13 +93,13 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'audit',
         name: 'admin-audit',
-        component: () => import('../views/admin/PlaceholderView.vue'),
+        component: () => import('../views/admin/AuditView.vue'),
         meta: { title: '审计日志' },
       },
       {
         path: 'settings',
         name: 'admin-settings',
-        component: () => import('../views/admin/PlaceholderView.vue'),
+        component: () => import('../views/admin/SettingsView.vue'),
         meta: { title: '系统设置' },
       },
     ],

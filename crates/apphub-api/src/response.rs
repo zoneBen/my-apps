@@ -80,13 +80,24 @@ pub fn api_error(
     message: impl Into<String>,
     request_id: Option<String>,
 ) -> Response {
+    api_error_details(status, code, message, None, request_id)
+}
+
+/// Build an error response with optional structured details.
+pub fn api_error_details(
+    status: StatusCode,
+    code: &str,
+    message: impl Into<String>,
+    details: Option<Value>,
+    request_id: Option<String>,
+) -> Response {
     let body = ApiResponse::<Value> {
         success: false,
         data: Value::Null,
         error: Some(ApiErrorBody {
             code: code.to_owned(),
             message: message.into(),
-            details: None,
+            details,
         }),
         meta: Meta {
             request_id,

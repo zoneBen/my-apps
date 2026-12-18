@@ -18,6 +18,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 apphub-api.workspace = true
+apphub-core.workspace = true
 apphub-db.workspace = true
 apphub-storage.workspace = true
 axum.workspace = true
@@ -28,3 +29,4 @@ toml.workspace = true
 tracing.workspace = true
 tracing-appender.workspace = true
 tracing-subscriber.workspace = true
+uuid.workspace = true

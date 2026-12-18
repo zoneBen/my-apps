@@ -25,3 +25,12 @@ level = "info"                                  # trace|debug|info|warn|error
 format = "text"                                 # text|json
 # dir = "/opt/apps/apphub/logs"
 retention_days = 14
+
+[auth]
+session_ttl_hours = 168                         # absolute session lifetime (7 days)
+session_idle_hours = 12                         # idle timeout
+
+[upload]
+chunk_size_bytes = 8388608                      # default chunk size: 8 MiB
+max_size_bytes = 4294967296                     # per-file limit: 4 GiB
+session_ttl_hours = 24                          # unfinished uploads expire after 24h

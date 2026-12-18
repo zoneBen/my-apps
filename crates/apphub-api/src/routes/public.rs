@@ -1,15 +1,19 @@
-//! Public (anonymous) endpoints.
-//!
-//! M0 skeleton: `/api/v1/public/home` and `/api/v1/public/products` exist so
-//! the embedded frontend and the request pipeline can be verified end-to-end.
-//! Full product, search, like and download endpoints are implemented in M2.
+//! Public (anonymous) endpoints: home feed, catalog, product details, releases
+//! and public file downloads.
 
-use axum::extract::Extension;
+use apphub_db::models::ProductFilter;
+use apphub_db::{now_ms, repo};
+use axum::extract::{Extension, Path, Query, State};
+use axum::http::HeaderMap;
+use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
-use serde::Serialize;
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
 
+use super::admin::products::CategoryDto;
+use crate::dto::{public_product_card, public_product_detail, ProductCardDto, ProductDetailDto};
+use crate::error::{ApiError, ApiResult};
+use crate::files::file_response;
 use crate::middleware::RequestId;
 use crate::response::{ok, ok_paginated, ApiResponse, PaginationMeta};
 use crate::state::AppState;
@@ -18,41 +22,304 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/public/home", get(home))
         .route("/api/v1/public/products", get(list_products))
+        .route("/api/v1/public/products/{slug}", get(product_detail))
+        .route(
+            "/api/v1/public/products/{slug}/releases",
+            get(product_releases),
+        )
+        .route("/api/v1/public/categories", get(list_categories))
+        .route("/api/v1/public/files/{id}", get(public_file))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct HomeQuery {
+    pub limit: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct HomeData {
-    pub featured: Vec<Value>,
-    pub latest: Vec<Value>,
-    pub hot: Vec<Value>,
+    pub featured: Vec<ProductCardDto>,
+    pub latest: Vec<ProductCardDto>,
+    pub hot: Vec<ProductCardDto>,
+}
+
+async fn home(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    Query(query): Query<HomeQuery>,
+) -> ApiResult<Json<ApiResponse<HomeData>>> {
+    let limit = query.limit.unwrap_or(8).clamp(1, 20);
+    let mut db = state.db.clone();
+    let products = repo::products::home_products(&mut db, limit)
+        .await
+        .map_err(ApiError::from_db)?;
+
+    let mut featured = Vec::with_capacity(products.featured.len());
+    for product in &products.featured {
+        featured.push(public_product_card(&mut db, product).await?);
+    }
+    let mut latest = Vec::with_capacity(products.latest.len());
+    for product in &products.latest {
+        latest.push(public_product_card(&mut db, product).await?);
+    }
+    let mut hot = Vec::with_capacity(products.hot.len());
+    for product in &products.hot {
+        hot.push(public_product_card(&mut db, product).await?);
+    }
+
+    Ok(ok(
+        HomeData {
+            featured,
+            latest,
+            hot,
+        },
+        Some(request_id.0),
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PublicProductListQuery {
+    pub q: Option<String>,
+    #[serde(rename = "type")]
+    pub product_type: Option<String>,
+    pub category: Option<String>,
+    pub tag: Option<String>,
+    pub featured: Option<bool>,
+    pub sort: Option<String>,
+    pub page: Option<i64>,
+    pub page_size: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct ProductListData {
-    pub items: Vec<Value>,
-}
-
-async fn home(Extension(request_id): Extension<RequestId>) -> Json<ApiResponse<HomeData>> {
-    let data = HomeData {
-        featured: Vec::new(),
-        latest: Vec::new(),
-        hot: Vec::new(),
-    };
-    ok(data, Some(request_id.0))
+    pub items: Vec<ProductCardDto>,
 }
 
 async fn list_products(
+    State(state): State<AppState>,
     Extension(request_id): Extension<RequestId>,
-) -> Json<ApiResponse<ProductListData>> {
-    // Query parameters (q, type, sort, page, page_size) are wired in M2.
-    ok_paginated(
-        ProductListData { items: Vec::new() },
+    Query(query): Query<PublicProductListQuery>,
+) -> ApiResult<Json<ApiResponse<ProductListData>>> {
+    let page = query.page.unwrap_or(1).max(1);
+    let page_size = query.page_size.unwrap_or(20).clamp(1, 100);
+    let mut db = state.db.clone();
+
+    let mut category_id = query.category.clone();
+    if let Some(slug) = query
+        .category
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        let category = repo::categories::get_category_by_slug(&mut db, slug)
+            .await
+            .map_err(ApiError::from_db)?;
+        match category {
+            Some(category) => category_id = Some(category.id),
+            None => {
+                return Ok(ok_paginated(
+                    ProductListData { items: Vec::new() },
+                    Some(request_id.0),
+                    PaginationMeta {
+                        page: page as u32,
+                        page_size: page_size as u32,
+                        total: 0,
+                        total_pages: 0,
+                    },
+                ));
+            }
+        }
+    }
+
+    let filter = ProductFilter {
+        q: query.q,
+        status: Some("published".to_owned()),
+        product_type: query.product_type,
+        featured: query.featured,
+        category_id,
+        tag: query.tag,
+        sort: query.sort,
+        page,
+        page_size,
+    };
+    let (products, total) = repo::products::list_public_products(&mut db, &filter)
+        .await
+        .map_err(ApiError::from_db)?;
+    let mut items = Vec::with_capacity(products.len());
+    for product in &products {
+        items.push(public_product_card(&mut db, product).await?);
+    }
+    Ok(ok_paginated(
+        ProductListData { items },
         Some(request_id.0),
         PaginationMeta {
-            page: 1,
-            page_size: 20,
-            total: 0,
-            total_pages: 0,
+            page: page as u32,
+            page_size: page_size as u32,
+            total: total.max(0) as u64,
+            total_pages: repo::total_pages(total, page_size) as u32,
         },
+    ))
+}
+
+async fn product_detail(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    Path(slug): Path<String>,
+) -> ApiResult<Json<ApiResponse<ProductDetailDto>>> {
+    let mut db = state.db.clone();
+    let product = repo::products::get_product_by_slug(&mut db, &slug)
+        .await
+        .map_err(ApiError::from_db)?
+        .filter(|product| product.status == "published")
+        .ok_or_else(|| ApiError::not_found("产品不存在或未发布"))?;
+    let detail = public_product_detail(&mut db, &product).await?;
+    Ok(ok(detail, Some(request_id.0)))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReleaseListQuery {
+    pub platform: Option<String>,
+    pub arch: Option<String>,
+    pub channel: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PublicArtifactDto {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub size_bytes: i64,
+    pub sha256: String,
+    pub signature: Option<String>,
+    pub download_count: i64,
+    pub download_url: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PublicReleaseDto {
+    pub id: String,
+    pub version: String,
+    pub platform: String,
+    pub arch: String,
+    pub title: String,
+    pub notes_md: String,
+    pub mandatory: bool,
+    pub min_supported_version: Option<String>,
+    pub rollout_percent: i64,
+    pub published_at: Option<i64>,
+    pub artifacts: Vec<PublicArtifactDto>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PublicReleaseListData {
+    pub items: Vec<PublicReleaseDto>,
+}
+
+async fn product_releases(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+    Path(slug): Path<String>,
+    Query(query): Query<ReleaseListQuery>,
+) -> ApiResult<Json<ApiResponse<PublicReleaseListData>>> {
+    let mut db = state.db.clone();
+    let product = repo::products::get_product_by_slug(&mut db, &slug)
+        .await
+        .map_err(ApiError::from_db)?
+        .filter(|product| product.status == "published")
+        .ok_or_else(|| ApiError::not_found("产品不存在或未发布"))?;
+
+    let releases = repo::releases::list_published_releases(
+        &mut db,
+        &product.id,
+        query.platform.as_deref(),
+        query.arch.as_deref(),
+        query.channel.as_deref(),
     )
+    .await
+    .map_err(ApiError::from_db)?;
+
+    let mut items = Vec::with_capacity(releases.len());
+    for release in releases {
+        let artifacts = repo::releases::list_artifacts(&mut db, &release.id)
+            .await
+            .map_err(ApiError::from_db)?;
+        items.push(PublicReleaseDto {
+            id: release.id,
+            version: release.version,
+            platform: release.platform,
+            arch: release.arch,
+            title: release.title,
+            notes_md: release.notes_md,
+            mandatory: release.mandatory,
+            min_supported_version: release.min_supported_version,
+            rollout_percent: release.rollout_percent,
+            published_at: release.published_at,
+            artifacts: artifacts
+                .into_iter()
+                .map(|artifact| PublicArtifactDto {
+                    download_url: format!("/api/v1/public/files/{}?download=1", artifact.file_id),
+                    id: artifact.id,
+                    name: artifact.name,
+                    kind: artifact.kind,
+                    size_bytes: artifact.size_bytes,
+                    sha256: artifact.sha256,
+                    signature: artifact.signature,
+                    download_count: artifact.download_count,
+                })
+                .collect(),
+        });
+    }
+    Ok(ok(PublicReleaseListData { items }, Some(request_id.0)))
+}
+
+#[derive(Debug, Serialize)]
+pub struct CategoryListData {
+    pub items: Vec<CategoryDto>,
+}
+
+async fn list_categories(
+    State(state): State<AppState>,
+    Extension(request_id): Extension<RequestId>,
+) -> ApiResult<Json<ApiResponse<CategoryListData>>> {
+    let mut db = state.db.clone();
+    let categories = repo::categories::list_categories(&mut db)
+        .await
+        .map_err(ApiError::from_db)?;
+    Ok(ok(
+        CategoryListData {
+            items: categories.into_iter().map(CategoryDto::from).collect(),
+        },
+        Some(request_id.0),
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FileQuery {
+    pub download: Option<String>,
+}
+
+async fn public_file(
+    State(state): State<AppState>,
+    Path(file_id): Path<String>,
+    Query(query): Query<FileQuery>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let mut db = state.db.clone();
+    let file = repo::files::get_file(&mut db, &file_id)
+        .await
+        .map_err(ApiError::from_db)?
+        .filter(|file| file.visibility == "public")
+        .ok_or_else(|| ApiError::not_found("文件不存在"))?;
+
+    let force_download = query.download.as_deref() == Some("1");
+    if force_download {
+        if let Err(err) = repo::files::increment_download_counts(&mut db, &file_id, now_ms()).await
+        {
+            tracing::warn!(error = %err, file_id = %file_id, "failed to increment download count");
+        }
+    }
+    let range = headers
+        .get(axum::http::header::RANGE)
+        .and_then(|value| value.to_str().ok());
+    file_response(&state, &file, range, force_download).await
 }

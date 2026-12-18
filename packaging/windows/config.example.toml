@@ -20,3 +20,12 @@ driver = "local"
 level = "info"
 format = "text"
 retention_days = 14
+
+[auth]
+session_ttl_hours = 168
+session_idle_hours = 12
+
+[upload]
+chunk_size_bytes = 8388608
+max_size_bytes = 4294967296
+session_ttl_hours = 24

@@ -15,6 +15,8 @@ export interface ProductCard {
   featured?: boolean
   published_at: number | null
   latest_version?: string | null
+  tags: string[]
+  category?: { id: string; slug: string; name: string } | null
 }
 
 export interface HomeData {
@@ -25,6 +27,64 @@ export interface HomeData {
 
 export interface ProductListData {
   items: ProductCard[]
+}
+
+export interface GalleryItem {
+  kind: string
+  url: string
+  poster_url: string | null
+  alt: string
+}
+
+export interface ReleaseSummary {
+  channel: string
+  version: string
+  platform: string
+  arch: string
+  published_at: number | null
+}
+
+export interface PublicProductDetail extends ProductCard {
+  description_md: string
+  gallery: GalleryItem[]
+  releases_summary: ReleaseSummary[]
+  created_at: number
+  updated_at: number
+}
+
+export interface PublicArtifact {
+  id: string
+  name: string
+  kind: string
+  size_bytes: number
+  sha256: string
+  signature: string | null
+  download_count: number
+  download_url: string
+}
+
+export interface PublicRelease {
+  id: string
+  version: string
+  platform: string
+  arch: string
+  title: string
+  notes_md: string
+  mandatory: boolean
+  min_supported_version: string | null
+  rollout_percent: number
+  published_at: number | null
+  artifacts: PublicArtifact[]
+}
+
+export function fetchProductDetail(slug: string): Promise<ApiResult<PublicProductDetail>> {
+  return apiRequest<PublicProductDetail>(`/api/v1/public/products/${encodeURIComponent(slug)}`)
+}
+
+export function fetchProductReleases(slug: string): Promise<ApiResult<{ items: PublicRelease[] }>> {
+  return apiRequest<{ items: PublicRelease[] }>(
+    `/api/v1/public/products/${encodeURIComponent(slug)}/releases`,
+  )
 }
 
 export interface ProductListQuery {

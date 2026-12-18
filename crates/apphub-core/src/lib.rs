@@ -2,6 +2,7 @@
 //!
 //! This crate must not depend on Axum, SQLx, or any I/O layer.
 
+pub mod crypto;
 pub mod error;
 pub mod model;
 pub mod scope;

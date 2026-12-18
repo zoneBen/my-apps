@@ -4,18 +4,19 @@
 
 完整设计见 [docs/README.md](docs/README.md)。
 
-## 当前状态：M0 项目骨架
+## 当前状态：M0 骨架 + M1 核心管理
 
-已搭建：
+已实现：
 
-- Rust workspace：`apphub-core`（领域规则）、`apphub-db`（SQLite / PostgreSQL 迁移与连接）、`apphub-storage`（本地存储与路径安全）、`apphub-api`（Axum 路由、中间件、内嵌 SPA）、`apphub-server`（二进制入口、配置、日志、优雅停机）
-- 初始数据库结构：`migrations/sqlite/0001_init.sql` 与 `migrations/postgres/0001_init.sql`
-- 前端：Vue 3 + TypeScript + Vite + Pinia + Vue Router + TanStack Query + Element Plus，公开站布局、后台布局与页面骨架
-- 健康检查 `/healthz`、`/readyz`；公开占位接口 `/api/v1/public/home`、`/api/v1/public/products`；OpenAPI 占位文档 `/api/v1/open/openapi.json`
-- 打包资产骨架：`packaging/`（systemd 单元、配置示例、tar.gz 安装/卸载脚本、Windows 说明）
-- CI 骨架：`.github/workflows/ci.yml`
+- Rust workspace：`apphub-core`（领域规则、SemVer、密码哈希与令牌）、`apphub-db`（SQLite / PostgreSQL 双驱动访问层与仓库）、`apphub-storage`（本地存储、路径安全、分片组装与校验和）、`apphub-api`（Axum 路由、认证/CSRF、上传、产品/通道/发布、公开站点基础接口、内嵌 SPA）、`apphub-server`（二进制入口、配置、日志、CLI、后台清理、优雅停机）
+- 管理员：CLI `apphub admin create` / `reset-password`；Argon2id + 服务端会话 Cookie + CSRF；登录失败限流；修改密码吊销其他会话；审计日志
+- 分片上传：init / 分片上传 / 进度查询（续传）/ complete / cancel；SHA-256 校验、可重试；临时文件过期清理
+- 产品管理：分类、产品 CRUD（草稿/上下架/归档/精选）、标签、媒体、通道（默认通道约束）、发布草稿/发布/撤回、制品挂载；未发布文件保持私有
+- 公开站点基础：首页三榜、搜索/筛选/分页、产品详情、版本与下载（Range 支持）
+- 后台界面：登录、产品列表与编辑（封面上传、图库、通道管理）、版本/制品管理与分片上传器、系统设置、审计日志
+- 打包资产骨架与 CI 骨架（`.github/workflows/ci.yml`）
 
-尚未实现（按路线图推进）：管理员认证与产品/发布/上传（M1）、公开站真实数据与互动（M2）、客户端心跳/升级/广告/通知（M3）、完整打包发布流水线（M4）、安全加固与测试补齐（M5）、Open API Key 与 AI 上传接口（M6）。
+尚未实现（按路线图推进）：公开站互动（点赞/浏览/热度重算，M2）、客户端心跳/升级/广告/通知（M3）、完整打包发布流水线（M4）、安全加固与测试补齐（M5）、Open API Key 与 AI 上传接口（M6）。
 
 ## 本地运行
 
@@ -26,9 +27,12 @@
 pnpm --dir web install
 pnpm --dir web build
 
-# 2) 启动后端（默认内嵌 web/dist；数据/日志写入临时目录）
-cargo run -p apphub-server -- serve --data-dir ./data
-# 访问 http://127.0.0.1:8080/ ，健康检查 http://127.0.0.1:8080/healthz
+# 2) 创建管理员（交互输入密码；非交互可设置 APPHUB_ADMIN_PASSWORD）
+cargo run -p apphub-server -- admin create --username admin --data-dir ./data
+
+# 3) 启动后端（默认内嵌 web/dist；数据/日志写入 ./data）
+APPHUB__SERVER__COOKIE_SECURE=false cargo run -p apphub-server -- serve --data-dir ./data
+# 访问 http://127.0.0.1:8080/ ，后台 http://127.0.0.1:8080/admin ，健康检查 /healthz
 ```
 
 开发模式（前端热更新）：

@@ -18,6 +18,8 @@ pub struct Config {
     pub database: DatabaseConfig,
     pub storage: StorageConfig,
     pub log: LogConfig,
+    pub auth: AuthConfig,
+    pub upload: UploadConfig,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -26,7 +28,6 @@ pub struct ServerConfig {
     pub listen: String,
     #[allow(dead_code)]
     pub public_base_url: String,
-    #[allow(dead_code)]
     pub cookie_secure: bool,
     #[allow(dead_code)]
     pub trusted_proxies: Vec<String>,
@@ -98,6 +99,40 @@ impl Default for LogConfig {
             format: "text".to_owned(),
             dir: None,
             retention_days: 14,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct AuthConfig {
+    pub session_ttl_hours: i64,
+    pub session_idle_hours: i64,
+}
+
+impl Default for AuthConfig {
+    fn default() -> Self {
+        Self {
+            session_ttl_hours: 168,
+            session_idle_hours: 12,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct UploadConfig {
+    pub chunk_size_bytes: i64,
+    pub max_size_bytes: i64,
+    pub session_ttl_hours: i64,
+}
+
+impl Default for UploadConfig {
+    fn default() -> Self {
+        Self {
+            chunk_size_bytes: 8 * 1024 * 1024,
+            max_size_bytes: 4 * 1024 * 1024 * 1024,
+            session_ttl_hours: 24,
         }
     }
 }
@@ -239,6 +274,18 @@ fn validate(config: &Config) -> Result<()> {
             config.log.format
         );
     }
+    if !(1024 * 1024..=64 * 1024 * 1024).contains(&config.upload.chunk_size_bytes) {
+        bail!("upload.chunk_size_bytes must be between 1 MiB and 64 MiB");
+    }
+    if config.upload.max_size_bytes <= 0 {
+        bail!("upload.max_size_bytes must be greater than 0");
+    }
+    if config.upload.session_ttl_hours <= 0 {
+        bail!("upload.session_ttl_hours must be greater than 0");
+    }
+    if config.auth.session_ttl_hours <= 0 || config.auth.session_idle_hours <= 0 {
+        bail!("auth session ttl/idle hours must be greater than 0");
+    }
     Ok(())
 }
 
@@ -256,6 +303,10 @@ where
         config.server.max_body_bytes = value
             .parse()
             .context("invalid APPHUB__SERVER__MAX_BODY_BYTES (expected integer)")?;
+    }
+    if let Some(value) = lookup("SERVER__COOKIE_SECURE") {
+        config.server.cookie_secure = parse_bool(&value)
+            .context("invalid APPHUB__SERVER__COOKIE_SECURE (expected true/false)")?;
     }
     if let Some(value) = lookup("DATABASE__DRIVER") {
         config.database.driver = value;
@@ -283,6 +334,31 @@ where
     }
     if let Some(value) = lookup("LOG__DIR") {
         config.log.dir = Some(PathBuf::from(value));
+    }
+    if let Some(value) = lookup("UPLOAD__CHUNK_SIZE_BYTES") {
+        config.upload.chunk_size_bytes = value
+            .parse()
+            .context("invalid APPHUB__UPLOAD__CHUNK_SIZE_BYTES (expected integer)")?;
+    }
+    if let Some(value) = lookup("UPLOAD__MAX_SIZE_BYTES") {
+        config.upload.max_size_bytes = value
+            .parse()
+            .context("invalid APPHUB__UPLOAD__MAX_SIZE_BYTES (expected integer)")?;
+    }
+    if let Some(value) = lookup("UPLOAD__SESSION_TTL_HOURS") {
+        config.upload.session_ttl_hours = value
+            .parse()
+            .context("invalid APPHUB__UPLOAD__SESSION_TTL_HOURS (expected integer)")?;
+    }
+    if let Some(value) = lookup("AUTH__SESSION_TTL_HOURS") {
+        config.auth.session_ttl_hours = value
+            .parse()
+            .context("invalid APPHUB__AUTH__SESSION_TTL_HOURS (expected integer)")?;
+    }
+    if let Some(value) = lookup("AUTH__SESSION_IDLE_HOURS") {
+        config.auth.session_idle_hours = value
+            .parse()
+            .context("invalid APPHUB__AUTH__SESSION_IDLE_HOURS (expected integer)")?;
     }
     Ok(())
 }

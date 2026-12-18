@@ -1,16 +1,21 @@
 mod config;
 mod logging;
 
+use std::io::{self, Write};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use apphub_api::{build_router, AppState};
-use apphub_db::{ConnectOptions, Database};
+use apphub_core::crypto::{hash_password, validate_password_policy};
+use apphub_db::models::{NewAdmin, NewAudit};
+use apphub_db::{now_ms, repo, ConnectOptions, Database};
 use apphub_storage::LocalStorage;
 use clap::{Parser, Subcommand};
 use tracing::info;
+use uuid::Uuid;
 
 use crate::config::Config;
 
@@ -35,6 +40,25 @@ enum Command {
     Serve,
     /// Print version information
     Version,
+    /// Manage the single administrator account
+    Admin {
+        #[command(subcommand)]
+        command: AdminCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum AdminCommand {
+    /// Create the administrator account (no default password)
+    Create {
+        #[arg(long, default_value = "admin")]
+        username: String,
+    },
+    /// Reset the administrator password and invalidate all sessions
+    ResetPassword {
+        #[arg(long, default_value = "admin")]
+        username: String,
+    },
 }
 
 #[tokio::main]
@@ -56,6 +80,7 @@ async fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Command::Serve => serve(cli.config, cli.data_dir).await,
+        Command::Admin { command } => admin_command(cli.config, cli.data_dir, command).await,
     }
 }
 
@@ -91,12 +116,24 @@ async fn serve(config_arg: Option<PathBuf>, data_dir_arg: Option<PathBuf>) -> Re
         .parse()
         .with_context(|| format!("invalid server.listen: {}", cfg.server.listen))?;
 
-    let state = AppState {
+    let mut state = AppState::with_defaults(
         db,
         storage,
-        version: env!("CARGO_PKG_VERSION"),
-        max_body_bytes: cfg.server.max_body_bytes,
-    };
+        env!("CARGO_PKG_VERSION"),
+        cfg.server.max_body_bytes,
+    );
+    state.cookie_secure = cfg.server.cookie_secure;
+    state.session_ttl_hours = cfg.auth.session_ttl_hours;
+    state.session_idle_hours = cfg.auth.session_idle_hours;
+    state.upload_chunk_size_bytes = cfg.upload.chunk_size_bytes;
+    state.upload_max_size_bytes = cfg.upload.max_size_bytes;
+    state.upload_session_ttl_hours = cfg.upload.session_ttl_hours;
+
+    let cleanup_state = state.clone();
+    tokio::spawn(async move {
+        run_cleanup_loop(cleanup_state).await;
+    });
+
     let app = build_router(state);
 
     let listener = tokio::net::TcpListener::bind(listen)
@@ -120,6 +157,162 @@ async fn serve(config_arg: Option<PathBuf>, data_dir_arg: Option<PathBuf>) -> Re
         .context("server error")?;
 
     info!("AppHub server stopped");
+    Ok(())
+}
+
+async fn admin_command(
+    config_arg: Option<PathBuf>,
+    data_dir_arg: Option<PathBuf>,
+    command: AdminCommand,
+) -> Result<()> {
+    let loaded = Config::load(config_arg, data_dir_arg)?;
+    let _logging_guard = logging::init(
+        &loaded.config.log.level,
+        &loaded.config.log.format,
+        &loaded.log_dir,
+    );
+    let cfg = &loaded.config;
+    let target = loaded.db_target()?;
+    let db = Database::connect(
+        &target,
+        ConnectOptions {
+            max_connections: cfg.database.max_connections,
+            auto_migrate: true,
+        },
+    )
+    .await
+    .context("failed to connect to database")?;
+
+    match command {
+        AdminCommand::Create { username } => {
+            let username = username.trim().to_owned();
+            if username.is_empty() || username.chars().count() > 64 {
+                bail!("username must be 1-64 characters");
+            }
+            if username.chars().any(char::is_control) {
+                bail!("username contains control characters");
+            }
+            let mut db = db;
+            if repo::auth::count_admins(&mut db).await? > 0 {
+                bail!("an administrator already exists; use `admin reset-password` instead");
+            }
+            let password = read_password("Password: ")?;
+            validate_password_policy(&password).map_err(|err| anyhow::anyhow!("{err}"))?;
+            let password_hash =
+                hash_password(&password).map_err(|_| anyhow::anyhow!("failed to hash password"))?;
+            let now = now_ms();
+            let admin_id = Uuid::now_v7().to_string();
+            let mut tx = db.begin().await?;
+            repo::auth::create_admin(
+                &mut tx,
+                &NewAdmin {
+                    id: admin_id.clone(),
+                    username: username.clone(),
+                    password_hash,
+                    now,
+                },
+            )
+            .await?;
+            repo::audit::insert_audit(
+                &mut tx,
+                &NewAudit {
+                    id: Uuid::now_v7().to_string(),
+                    actor_type: "system".to_owned(),
+                    actor_id: None,
+                    action: "admin.create".to_owned(),
+                    resource_type: "admin".to_owned(),
+                    resource_id: Some(admin_id),
+                    summary: format!("通过 CLI 创建管理员：{username}"),
+                    detail_json: None,
+                    ip_hash: None,
+                    created_at: now,
+                },
+            )
+            .await?;
+            tx.commit().await?;
+            println!("administrator created: {username}");
+            Ok(())
+        }
+        AdminCommand::ResetPassword { username } => {
+            let username = username.trim().to_owned();
+            let mut db = db;
+            let admin = repo::auth::get_admin_by_username(&mut db, &username)
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("administrator not found: {username}"))?;
+            let password = read_password("New password: ")?;
+            validate_password_policy(&password).map_err(|err| anyhow::anyhow!("{err}"))?;
+            let password_hash =
+                hash_password(&password).map_err(|_| anyhow::anyhow!("failed to hash password"))?;
+            let now = now_ms();
+            let mut tx = db.begin().await?;
+            repo::auth::update_admin_password(&mut tx, &admin.id, &password_hash, now).await?;
+            repo::auth::delete_all_sessions(&mut tx, &admin.id).await?;
+            repo::audit::insert_audit(
+                &mut tx,
+                &NewAudit {
+                    id: Uuid::now_v7().to_string(),
+                    actor_type: "system".to_owned(),
+                    actor_id: None,
+                    action: "admin.password.reset".to_owned(),
+                    resource_type: "admin".to_owned(),
+                    resource_id: Some(admin.id),
+                    summary: format!("通过 CLI 重置管理员密码：{username}"),
+                    detail_json: None,
+                    ip_hash: None,
+                    created_at: now,
+                },
+            )
+            .await?;
+            tx.commit().await?;
+            println!("password reset for administrator: {username}");
+            Ok(())
+        }
+    }
+}
+
+fn read_password(prompt: &str) -> Result<String> {
+    if let Ok(value) = std::env::var("APPHUB_ADMIN_PASSWORD") {
+        if !value.is_empty() {
+            return Ok(value);
+        }
+    }
+    print!("{prompt}");
+    io::stdout().flush().ok();
+    let mut line = String::new();
+    io::stdin()
+        .read_line(&mut line)
+        .context("failed to read password from stdin")?;
+    let password = line.trim_end_matches(['\r', '\n']).to_owned();
+    if password.is_empty() {
+        bail!("password must not be empty");
+    }
+    Ok(password)
+}
+
+async fn run_cleanup_loop(state: AppState) {
+    let mut interval = tokio::time::interval(Duration::from_secs(3600));
+    loop {
+        interval.tick().await;
+        if let Err(err) = cleanup_once(&state).await {
+            tracing::warn!(error = %err, "cleanup task failed");
+        }
+    }
+}
+
+async fn cleanup_once(state: &AppState) -> Result<()> {
+    let now = now_ms();
+    let mut db = state.db.clone();
+    let expired_uploads = repo::files::expire_upload_sessions(&mut db, now)
+        .await
+        .context("failed to expire upload sessions")?;
+    for upload_id in expired_uploads {
+        if let Err(err) = state.storage.remove_upload_dir(&upload_id).await {
+            tracing::warn!(error = %err, upload_id = %upload_id, "failed to remove expired upload chunks");
+        }
+    }
+    repo::auth::delete_expired_sessions(&mut db, now)
+        .await
+        .context("failed to delete expired admin sessions")?;
     Ok(())
 }
 

@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { apiRequest, ApiError } from '../api/http'
+import { apiRequest, ApiError, setCsrfToken } from '../api/http'
 
 interface AdminInfo {
   username: string
@@ -27,12 +27,14 @@ export const useAuthStore = defineStore('auth', {
         const { data } = await apiRequest<AuthResponse>('/api/v1/admin/auth/me')
         this.admin = data.admin
         this.csrfToken = data.csrf_token
+        setCsrfToken(data.csrf_token)
       } catch (error: unknown) {
         if (!(error instanceof ApiError) || (error.status !== 401 && error.status !== 404)) {
           // Unexpected errors are treated as unauthenticated for navigation safety.
         }
         this.admin = null
         this.csrfToken = ''
+        setCsrfToken('')
       }
       return this.isAuthenticated
     },
@@ -43,6 +45,7 @@ export const useAuthStore = defineStore('auth', {
       })
       this.admin = data.admin
       this.csrfToken = data.csrf_token
+      setCsrfToken(data.csrf_token)
       this.loaded = true
     },
     async logout(): Promise<void> {
@@ -56,6 +59,7 @@ export const useAuthStore = defineStore('auth', {
       } finally {
         this.admin = null
         this.csrfToken = ''
+        setCsrfToken('')
         this.loaded = true
       }
     },

@@ -8,10 +8,10 @@ use axum::Router;
 
 use crate::state::AppState;
 
-pub fn router() -> Router<AppState> {
+pub fn router(state: AppState) -> Router<AppState> {
     health::router()
         .merge(public::router())
-        .merge(admin::router())
+        .merge(admin::router(state))
         .merge(client::router())
         .merge(open::router())
 }

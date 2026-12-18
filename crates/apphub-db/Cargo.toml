@@ -11,6 +11,7 @@ db-sqlite = ["sqlx/sqlite"]
 db-postgres = ["sqlx/postgres"]
 
 [dependencies]
+async-trait.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

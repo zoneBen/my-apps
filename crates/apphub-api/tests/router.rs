@@ -22,12 +22,7 @@ async fn test_app() -> (Router, TempDir) {
     let storage = LocalStorage::new(dir.path().join("data"));
     storage.ensure_dirs().await.expect("storage dirs");
 
-    let state = AppState {
-        db,
-        storage,
-        version: "test",
-        max_body_bytes: 1024 * 1024,
-    };
+    let state = AppState::with_defaults(db, storage, "test", 1024 * 1024);
     (build_router(state), dir)
 }
 
