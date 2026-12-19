@@ -199,7 +199,7 @@ jobs:
         run: |
           set -euo pipefail
           cd crates/apphub-server
-          cargo generate-rpm --target "$TARGET" --target-dir "$GITHUB_WORKSPACE/target"
+          cargo generate-rpm --target "$TARGET" --target-dir "$GITHUB_WORKSPACE/target" --payload-compress gzip
           find "$GITHUB_WORKSPACE/target" -type f -name 'apphub-*.rpm' -exec cp -v {} "$GITHUB_WORKSPACE/dist/" \;
       - name: Build tarball
         if: matrix.tar_arch != ''
