@@ -1,3 +1,5 @@
+#![recursion_limit = "512"]
+
 //! HTTP layer: Axum router, middleware, response envelope and embedded SPA.
 
 pub mod auth;
@@ -5,6 +7,7 @@ pub mod counters;
 pub mod dto;
 pub mod error;
 pub mod files;
+pub mod media;
 pub mod middleware;
 pub mod rate_limit;
 pub mod response;

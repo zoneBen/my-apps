@@ -29,6 +29,7 @@ session_idle_hours = 12
 chunk_size_bytes = 8388608
 max_size_bytes = 4294967296
 session_ttl_hours = 24
+multipart_max_bytes = 268435456              # one-shot multipart upload limit (256 MiB)
 
 [client]
 online_window_sec = 300                         # device counts as online within this window

@@ -33,7 +33,8 @@ session_idle_hours = 12                         # idle timeout
 [upload]
 chunk_size_bytes = 8388608                      # default chunk size: 8 MiB
 max_size_bytes = 4294967296                     # per-file limit: 4 GiB
-session_ttl_hours = 24                          # unfinished uploads expire after 24h
+session_ttl_hours = 24
+multipart_max_bytes = 268435456              # one-shot multipart upload limit (256 MiB)                          # unfinished uploads expire after 24h
 
 [client]
 online_window_sec = 300                         # device counts as online within this window

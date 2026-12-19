@@ -99,7 +99,7 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'api-keys',
         name: 'admin-api-keys',
-        component: () => import('../views/admin/PlaceholderView.vue'),
+        component: () => import('../views/admin/ApiKeysView.vue'),
         meta: { title: 'API 密钥' },
       },
       {

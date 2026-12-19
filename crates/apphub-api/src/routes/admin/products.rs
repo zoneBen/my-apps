@@ -154,7 +154,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/admin/products/{id}/featured", put(update_featured))
 }
 
-fn validate_name(value: &str, max_chars: usize, field: &str) -> ApiResult<String> {
+pub(crate) fn validate_name(value: &str, max_chars: usize, field: &str) -> ApiResult<String> {
     let trimmed = value.trim();
     if trimmed.is_empty()
         || trimmed.chars().count() > max_chars
@@ -168,7 +168,7 @@ fn validate_name(value: &str, max_chars: usize, field: &str) -> ApiResult<String
     Ok(trimmed.to_owned())
 }
 
-fn validate_product_type(value: &str) -> ApiResult<String> {
+pub(crate) fn validate_product_type(value: &str) -> ApiResult<String> {
     match ProductType::parse(value.trim()) {
         Ok(product_type) => Ok(product_type.as_str().to_owned()),
         Err(_) => Err(ApiError::validation_details(
@@ -178,7 +178,7 @@ fn validate_product_type(value: &str) -> ApiResult<String> {
     }
 }
 
-fn normalize_tags(tags: &[String]) -> ApiResult<Vec<String>> {
+pub(crate) fn normalize_tags(tags: &[String]) -> ApiResult<Vec<String>> {
     let mut normalized: Vec<String> = Vec::new();
     for raw in tags {
         let tag = raw.trim().to_lowercase();
@@ -222,7 +222,7 @@ async fn ensure_file_exists(
     Ok(())
 }
 
-async fn ensure_category_exists(
+pub(crate) async fn ensure_category_exists(
     db: &mut apphub_db::Database,
     category_id: Option<&str>,
 ) -> ApiResult<()> {
@@ -241,7 +241,7 @@ async fn ensure_category_exists(
     Ok(())
 }
 
-async fn validate_media(
+pub(crate) async fn validate_media(
     db: &mut apphub_db::Database,
     product_id: &str,
     inputs: &[MediaInput],
@@ -276,7 +276,7 @@ async fn validate_media(
     Ok(items)
 }
 
-async fn validate_common_files(
+pub(crate) async fn validate_common_files(
     db: &mut apphub_db::Database,
     cover: Option<&str>,
     video: Option<&str>,

@@ -746,3 +746,54 @@ export async function updateNotice(id: string, payload: NoticePayload): Promise<
 export async function deleteNotice(id: string): Promise<void> {
   await apiRequest(`/api/v1/admin/notices/${id}`, { method: 'DELETE' })
 }
+
+// ---- M6: Open API keys ----
+
+export interface ApiKeyItem {
+  id: string
+  name: string
+  key_prefix: string
+  scopes: string[]
+  expires_at: number | null
+  last_used_at: number | null
+  revoked_at: number | null
+  created_at: number
+  updated_at: number
+}
+
+export interface ApiKeyCreated {
+  api_key: ApiKeyItem
+  token: string
+}
+
+export async function listApiKeys(): Promise<ApiKeyItem[]> {
+  const { data } = await apiRequest<{ items: ApiKeyItem[] }>('/api/v1/admin/api-keys')
+  return data.items
+}
+
+export async function createApiKey(payload: {
+  name: string
+  scopes: string[]
+  expires_at: number | null
+}): Promise<ApiKeyCreated> {
+  const { data } = await apiRequest<ApiKeyCreated>('/api/v1/admin/api-keys', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+  return data
+}
+
+export async function updateApiKey(
+  id: string,
+  payload: { name: string; scopes: string[]; expires_at: number | null },
+): Promise<ApiKeyItem> {
+  const { data } = await apiRequest<ApiKeyItem>(`/api/v1/admin/api-keys/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  })
+  return data
+}
+
+export async function revokeApiKey(id: string): Promise<void> {
+  await apiRequest(`/api/v1/admin/api-keys/${id}`, { method: 'DELETE' })
+}

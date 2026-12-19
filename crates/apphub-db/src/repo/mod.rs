@@ -1,12 +1,14 @@
 //! Repository functions shared by SQLite and PostgreSQL.
 
 pub mod ads;
+pub mod api_keys;
 pub mod audit;
 pub mod auth;
 pub mod categories;
 pub mod channels;
 pub mod devices;
 pub mod files;
+pub mod idempotency;
 pub mod likes;
 pub mod metrics;
 pub mod notices;

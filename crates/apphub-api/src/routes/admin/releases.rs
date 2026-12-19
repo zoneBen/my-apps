@@ -165,7 +165,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/admin/releases/{id}/yank", post(yank_release))
 }
 
-async fn build_release_dto(db: &mut Database, release: Release) -> ApiResult<ReleaseDto> {
+pub(crate) async fn build_release_dto(
+    db: &mut Database,
+    release: Release,
+) -> ApiResult<ReleaseDto> {
     let artifacts = repo::releases::list_artifacts(db, &release.id)
         .await
         .map_err(ApiError::from_db)?;
@@ -189,7 +192,7 @@ async fn build_release_dto(db: &mut Database, release: Release) -> ApiResult<Rel
     })
 }
 
-fn validate_version(value: &str) -> ApiResult<String> {
+pub(crate) fn validate_version(value: &str) -> ApiResult<String> {
     let trimmed = value.trim();
     Version::parse(trimmed).map_err(|_| {
         ApiError::validation_details(
@@ -200,14 +203,14 @@ fn validate_version(value: &str) -> ApiResult<String> {
     Ok(trimmed.to_owned())
 }
 
-fn validate_optional_version(value: Option<&str>) -> ApiResult<Option<String>> {
+pub(crate) fn validate_optional_version(value: Option<&str>) -> ApiResult<Option<String>> {
     match value.map(str::trim).filter(|v| !v.is_empty()) {
         Some(version) => Ok(Some(validate_version(version)?)),
         None => Ok(None),
     }
 }
 
-fn validate_platform_arch(value: &str, field: &str) -> ApiResult<String> {
+pub(crate) fn validate_platform_arch(value: &str, field: &str) -> ApiResult<String> {
     let normalized = value.trim().to_ascii_lowercase();
     if normalized.is_empty()
         || normalized.len() > 32
@@ -223,7 +226,7 @@ fn validate_platform_arch(value: &str, field: &str) -> ApiResult<String> {
     Ok(normalized)
 }
 
-fn validate_rollout(value: Option<i64>) -> ApiResult<i64> {
+pub(crate) fn validate_rollout(value: Option<i64>) -> ApiResult<i64> {
     let value = value.unwrap_or(100);
     if !(0..=100).contains(&value) {
         return Err(ApiError::validation_details(
@@ -234,7 +237,7 @@ fn validate_rollout(value: Option<i64>) -> ApiResult<i64> {
     Ok(value)
 }
 
-fn validate_title(value: &str) -> ApiResult<String> {
+pub(crate) fn validate_title(value: &str) -> ApiResult<String> {
     let trimmed = value.trim();
     if trimmed.chars().count() > 200 {
         return Err(ApiError::validation_details(
@@ -245,13 +248,13 @@ fn validate_title(value: &str) -> ApiResult<String> {
     Ok(trimmed.to_owned())
 }
 
-fn validate_artifact_kind(value: &str) -> ApiResult<String> {
+pub(crate) fn validate_artifact_kind(value: &str) -> ApiResult<String> {
     ArtifactKind::parse(value.trim())
         .map(|kind| kind.as_str().to_owned())
         .map_err(|_| ApiError::validation_details("制品类型不合法", json!({ "field": "kind" })))
 }
 
-fn validate_artifact_name(value: &str) -> ApiResult<String> {
+pub(crate) fn validate_artifact_name(value: &str) -> ApiResult<String> {
     let name = value.trim();
     if name.is_empty() || name.chars().count() > 255 || name.chars().any(char::is_control) {
         return Err(ApiError::validation_details(
@@ -262,14 +265,14 @@ fn validate_artifact_name(value: &str) -> ApiResult<String> {
     Ok(name.to_owned())
 }
 
-fn normalize_signature(value: Option<&str>) -> Option<String> {
+pub(crate) fn normalize_signature(value: Option<&str>) -> Option<String> {
     value
         .map(str::trim)
         .filter(|v| !v.is_empty())
         .map(|v| v.chars().take(4096).collect())
 }
 
-async fn build_new_artifact(
+pub(crate) async fn build_new_artifact(
     db: &mut Database,
     release_id: &str,
     input: &ArtifactInput,

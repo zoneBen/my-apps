@@ -2,6 +2,7 @@
 //! cookie (and CSRF token for unsafe methods).
 
 pub mod ads;
+pub mod api_keys;
 pub mod auth;
 pub mod channels;
 pub mod dashboard;
@@ -29,6 +30,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .merge(channels::router())
         .merge(releases::router())
         .merge(ads::router())
+        .merge(api_keys::router())
         .merge(notices::router())
         .merge(dashboard::router())
         .merge(misc::router())

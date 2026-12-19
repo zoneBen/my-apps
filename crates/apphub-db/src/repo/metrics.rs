@@ -265,3 +265,25 @@ pub async fn list_daily_points<E: DbAccess + ?Sized>(
         .await?;
     rows.into_iter().map(map_point).collect()
 }
+
+/// Sum of views, likes delta and downloads for a product since `since_ms`.
+pub async fn product_today_totals<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    product_id: &str,
+    since_ms: i64,
+) -> Result<(i64, i64, i64), DbError> {
+    let row = exec
+        .fetch_one(
+            "SELECT COALESCE(SUM(views), 0) AS views, \
+             COALESCE(SUM(likes_delta), 0) AS likes_delta, \
+             COALESCE(SUM(downloads), 0) AS downloads \
+             FROM metrics_hourly WHERE product_id = ? AND bucket_start_ms >= ?",
+            &[DbValue::text(product_id), DbValue::int(since_ms)],
+        )
+        .await?;
+    Ok((
+        row.i64("views")?,
+        row.i64("likes_delta")?,
+        row.i64("downloads")?,
+    ))
+}

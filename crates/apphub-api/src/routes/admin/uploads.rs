@@ -115,7 +115,7 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-fn sanitize_filename(name: &str) -> ApiResult<String> {
+pub(crate) fn sanitize_filename(name: &str) -> ApiResult<String> {
     let base = name
         .rsplit(['/', '\\'])
         .next()
@@ -131,7 +131,7 @@ fn sanitize_filename(name: &str) -> ApiResult<String> {
     Ok(base)
 }
 
-fn validate_sha256(value: &str) -> ApiResult<String> {
+pub(crate) fn validate_sha256(value: &str) -> ApiResult<String> {
     let sha = value.trim().to_ascii_lowercase();
     if sha.len() != 64 || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(ApiError::validation_details(
@@ -142,7 +142,7 @@ fn validate_sha256(value: &str) -> ApiResult<String> {
     Ok(sha)
 }
 
-fn validate_purpose(value: Option<&str>) -> ApiResult<String> {
+pub(crate) fn validate_purpose(value: Option<&str>) -> ApiResult<String> {
     let purpose = value.unwrap_or("artifact").trim();
     match purpose {
         "image" | "video" | "artifact" | "ad" | "other" => Ok(purpose.to_owned()),
@@ -153,7 +153,7 @@ fn validate_purpose(value: Option<&str>) -> ApiResult<String> {
     }
 }
 
-fn validate_content_type(value: &str) -> ApiResult<String> {
+pub(crate) fn validate_content_type(value: &str) -> ApiResult<String> {
     let value = value.trim();
     if value.is_empty() || value.len() > 127 || value.chars().any(|ch| ch.is_control()) {
         return Err(ApiError::validation_details(
@@ -407,7 +407,15 @@ async fn complete_upload(
             .storage
             .object_path(&assembled.storage_key)
             .map_err(|err| ApiError::internal(format!("invalid storage key: {err}")))?;
-        match sniff_media_type(&object_path, &session.purpose).await {
+        let mut file = tokio::fs::File::open(&object_path)
+            .await
+            .map_err(|_| ApiError::internal("无法读取上传文件"))?;
+        let mut prefix = [0u8; 16];
+        let read = file
+            .read(&mut prefix)
+            .await
+            .map_err(|_| ApiError::internal("无法读取上传文件"))?;
+        match crate::media::detect_media_type(&prefix[..read], &session.purpose) {
             Some(mime) => mime.to_owned(),
             None => {
                 let _ = state.storage.delete(&assembled.storage_key).await;
@@ -576,37 +584,4 @@ async fn admin_delete_file(
         tracing::warn!(error = %err, file_id = %file_id, "failed to delete stored object");
     }
     Ok(StatusCode::NO_CONTENT.into_response())
-}
-
-/// Detect supported image/video media types from magic bytes.
-async fn sniff_media_type(path: &std::path::Path, purpose: &str) -> Option<&'static str> {
-    let mut file = tokio::fs::File::open(path).await.ok()?;
-    let mut buf = [0u8; 16];
-    let read = file.read(&mut buf).await.ok()?;
-    let data = &buf[..read];
-    match purpose {
-        "image" => {
-            if data.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
-                Some("image/png")
-            } else if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
-                Some("image/jpeg")
-            } else if data.len() >= 12 && &data[0..4] == b"RIFF" && &data[8..12] == b"WEBP" {
-                Some("image/webp")
-            } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
-                Some("image/gif")
-            } else {
-                None
-            }
-        }
-        "video" => {
-            if data.len() >= 12 && &data[4..8] == b"ftyp" {
-                Some("video/mp4")
-            } else if data.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
-                Some("video/webm")
-            } else {
-                None
-            }
-        }
-        _ => None,
-    }
 }

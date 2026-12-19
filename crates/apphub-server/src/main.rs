@@ -207,6 +207,7 @@ where
     state.upload_chunk_size_bytes = cfg.upload.chunk_size_bytes;
     state.upload_max_size_bytes = cfg.upload.max_size_bytes;
     state.upload_session_ttl_hours = cfg.upload.session_ttl_hours;
+    state.upload_multipart_max_bytes = cfg.upload.multipart_max_bytes;
     state.public_base_url = cfg.server.public_base_url.trim().to_owned();
     state.online_window_seconds = cfg.client.online_window_sec;
     state.heartbeat_interval_seconds = cfg.client.heartbeat_interval_sec;
@@ -537,6 +538,9 @@ async fn cleanup_once(state: &AppState) -> Result<()> {
     repo::auth::delete_expired_sessions(&mut db, now)
         .await
         .context("failed to delete expired admin sessions")?;
+    repo::idempotency::delete_expired(&mut db, now)
+        .await
+        .context("failed to delete expired idempotency keys")?;
     Ok(())
 }
 

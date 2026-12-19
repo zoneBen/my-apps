@@ -23,7 +23,7 @@ apphub-api = { path = "crates/apphub-api" }
 anyhow = "1"
 argon2 = "0.5"
 async-trait = "0.1"
-axum = "0.8"
+axum = { version = "0.8", features = ["multipart"] }
 base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
 hmac = "0.12"

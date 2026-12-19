@@ -125,6 +125,7 @@ pub struct UploadConfig {
     pub chunk_size_bytes: i64,
     pub max_size_bytes: i64,
     pub session_ttl_hours: i64,
+    pub multipart_max_bytes: i64,
 }
 
 impl Default for UploadConfig {
@@ -133,6 +134,7 @@ impl Default for UploadConfig {
             chunk_size_bytes: 8 * 1024 * 1024,
             max_size_bytes: 4 * 1024 * 1024 * 1024,
             session_ttl_hours: 24,
+            multipart_max_bytes: 256 * 1024 * 1024,
         }
     }
 }
@@ -303,6 +305,9 @@ fn validate(config: &Config) -> Result<()> {
     if config.upload.session_ttl_hours <= 0 {
         bail!("upload.session_ttl_hours must be greater than 0");
     }
+    if config.upload.multipart_max_bytes <= 0 {
+        bail!("upload.multipart_max_bytes must be greater than 0");
+    }
     if config.auth.session_ttl_hours <= 0 || config.auth.session_idle_hours <= 0 {
         bail!("auth session ttl/idle hours must be greater than 0");
     }
@@ -384,6 +389,11 @@ where
         config.upload.session_ttl_hours = value
             .parse()
             .context("invalid APPHUB__UPLOAD__SESSION_TTL_HOURS (expected integer)")?;
+    }
+    if let Some(value) = lookup("UPLOAD__MULTIPART_MAX_BYTES") {
+        config.upload.multipart_max_bytes = value
+            .parse()
+            .context("invalid APPHUB__UPLOAD__MULTIPART_MAX_BYTES (expected integer)")?;
     }
     if let Some(value) = lookup("AUTH__SESSION_TTL_HOURS") {
         config.auth.session_ttl_hours = value

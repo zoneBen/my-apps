@@ -38,6 +38,23 @@ impl RateLimiter {
     }
 }
 
+/// Enforce a limit keyed by an arbitrary bucket string.
+pub fn enforce_bucket(state: &AppState, bucket: &str, limit: u32, window_ms: i64) -> ApiResult<()> {
+    let now = now_ms();
+    let allowed = {
+        let mut limiter = state
+            .rate_limiter
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        limiter.check(bucket, limit, window_ms, now)
+    };
+    if allowed {
+        Ok(())
+    } else {
+        Err(ApiError::rate_limited("请求过于频繁，请稍后再试"))
+    }
+}
+
 /// Enforce a per-IP limit for a scope; returns `429 RATE_LIMITED` when exceeded.
 pub fn enforce(
     state: &AppState,
@@ -46,18 +63,10 @@ pub fn enforce(
     limit: u32,
     window_ms: i64,
 ) -> ApiResult<()> {
-    let key = format!("{scope}:{}", ip_key(headers));
-    let now = now_ms();
-    let allowed = {
-        let mut limiter = state
-            .rate_limiter
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        limiter.check(&key, limit, window_ms, now)
-    };
-    if allowed {
-        Ok(())
-    } else {
-        Err(ApiError::rate_limited("请求过于频繁，请稍后再试"))
-    }
+    enforce_bucket(
+        state,
+        &format!("{scope}:{}", ip_key(headers)),
+        limit,
+        window_ms,
+    )
 }

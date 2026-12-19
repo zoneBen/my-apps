@@ -82,7 +82,7 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-fn validate_channel_fields(
+pub(crate) fn validate_channel_fields(
     slug: &str,
     name: &str,
     description: &str,

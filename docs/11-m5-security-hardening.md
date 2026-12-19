@@ -76,6 +76,6 @@ apphub backup --config /opt/apps/apphub/config/config.toml \
 - [ ] `.github/workflows/ci.yml` 在目标分支通过
 - [ ] 发布前完成 SQLite/文件备份；确认配置中 `cookie_secure` 与 `public_base_url` 正确
 - [ ] 生产部署置于 HTTPS 反向代理之后，确认响应头（CSP、nosniff、X-Frame-Options）生效
-- [ ] 确认管理员密码强度、无默认密码；Open API Key（M6 上线后）按最小权限与有效期创建
+- [ ] 确认管理员密码强度、无默认密码；Open API Key 按最小权限与有效期创建（推荐默认仅草稿模板，发布权限单独授予）
 - [ ] 版本变更：如需发布，提交改动并打 `vX.Y.Z` 标签触发 `release.yml`（或手动 `workflow_dispatch`）
 - [ ] 发布后检查 8 个制品（3 deb / 2 rpm / 2 tar.gz / 1 Windows zip）与 `SHA256SUMS`，核对 Release Notes

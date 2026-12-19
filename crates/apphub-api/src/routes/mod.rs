@@ -12,6 +12,6 @@ pub fn router(state: AppState) -> Router<AppState> {
     health::router()
         .merge(public::router())
         .merge(admin::router(state.clone()))
-        .merge(client::router(state))
-        .merge(open::router())
+        .merge(client::router(state.clone()))
+        .merge(open::router(state))
 }
