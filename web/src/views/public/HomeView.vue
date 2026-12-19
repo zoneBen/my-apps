@@ -3,13 +3,14 @@ import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
 import ProductCard from '../../components/ProductCard.vue'
+import SkeletonCard from '../../components/SkeletonCard.vue'
 import { fetchHome, type HomeData } from '../../api/public'
 import { getErrorMessage } from '../../api/http'
 import { formatCount } from '../../utils/format'
 
 const emptyHome: HomeData = { featured: [], latest: [], hot: [] }
 
-const { data, isPending, isError, error } = useQuery({
+const { data, isPending, isError, error, refetch } = useQuery({
   queryKey: ['public', 'home'],
   queryFn: fetchHome,
 })
@@ -307,10 +308,52 @@ const chartHeights = [38, 56, 44, 72, 60, 88, 76, 52, 94, 68, 80, 58]
     </section>
 
     <div class="container home__body">
-      <div v-if="isPending" class="empty-state">正在加载作品…</div>
+      <template v-if="isPending">
+        <section class="section" aria-busy="true" aria-label="正在加载作品">
+          <div class="section__head">
+            <div>
+              <div class="eyebrow">01 — Featured</div>
+              <h2>优秀作品</h2>
+            </div>
+          </div>
+          <div class="product-grid product-grid--featured">
+            <SkeletonCard v-for="n in 3" :key="n" />
+          </div>
+        </section>
+        <div class="home-columns">
+          <section class="section">
+            <div class="section__head">
+              <div>
+                <div class="eyebrow">02 — Latest</div>
+                <h2>最新作品</h2>
+              </div>
+            </div>
+            <div class="product-grid">
+              <SkeletonCard v-for="n in 2" :key="n" />
+            </div>
+          </section>
+          <section class="section">
+            <div class="section__head">
+              <div>
+                <div class="eyebrow">03 — Trending</div>
+                <h2>最火作品</h2>
+              </div>
+            </div>
+            <div class="hot-list">
+              <div v-for="n in 4" :key="n" class="skeleton-hot-row">
+                <span class="skeleton-line skeleton-line--xs"></span>
+                <span class="skeleton-line"></span>
+              </div>
+            </div>
+          </section>
+        </div>
+      </template>
       <div v-else-if="isError" class="empty-state">
         <strong>加载失败</strong>
         <span class="error-text">{{ errorMessage }}</span>
+        <div class="empty-state__actions">
+          <button class="btn" type="button" @click="refetch()">重新加载</button>
+        </div>
       </div>
 
       <template v-else>

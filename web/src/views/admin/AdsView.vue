@@ -239,12 +239,7 @@ async function removeAd(ad: SplashAd): Promise<void> {
 <template>
   <div class="ad-page">
     <div class="toolbar">
-      <div>
-        <div class="eyebrow">Splash Ads</div>
-        <h2 style="margin: 4px 0 0; font-family: var(--font-display); font-size: 22px">
-          开屏广告
-        </h2>
-      </div>
+      <span class="toolbar__desc">管理客户端开屏广告素材、定向规则与投放时间窗。</span>
       <div style="flex: 1" />
       <ElButton @click="load">刷新</ElButton>
       <ElButton type="primary" @click="openCreate">新建广告</ElButton>

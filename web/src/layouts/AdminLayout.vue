@@ -58,31 +58,31 @@ async function handleLogout(): Promise<void> {
         <span class="admin-aside__tag">ADMIN</span>
       </div>
       <el-menu router :default-active="route.path" class="admin-menu">
-        <el-menu-item index="/admin/dashboard">
+        <el-menu-item index="/admin/dashboard" title="数据概览">
           <ElIcon><DataBoard /></ElIcon>
           <span>数据概览</span>
         </el-menu-item>
-        <el-menu-item index="/admin/products">
+        <el-menu-item index="/admin/products" title="产品管理">
           <ElIcon><Box /></ElIcon>
           <span>产品管理</span>
         </el-menu-item>
-        <el-menu-item index="/admin/ads">
+        <el-menu-item index="/admin/ads" title="开屏广告">
           <ElIcon><Picture /></ElIcon>
           <span>开屏广告</span>
         </el-menu-item>
-        <el-menu-item index="/admin/notices">
+        <el-menu-item index="/admin/notices" title="安全通知">
           <ElIcon><Bell /></ElIcon>
           <span>安全通知</span>
         </el-menu-item>
-        <el-menu-item index="/admin/api-keys">
+        <el-menu-item index="/admin/api-keys" title="API 密钥">
           <ElIcon><Key /></ElIcon>
           <span>API 密钥</span>
         </el-menu-item>
-        <el-menu-item index="/admin/audit">
+        <el-menu-item index="/admin/audit" title="审计日志">
           <ElIcon><Document /></ElIcon>
           <span>审计日志</span>
         </el-menu-item>
-        <el-menu-item index="/admin/settings">
+        <el-menu-item index="/admin/settings" title="系统设置">
           <ElIcon><Setting /></ElIcon>
           <span>系统设置</span>
         </el-menu-item>

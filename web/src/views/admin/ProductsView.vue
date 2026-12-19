@@ -254,14 +254,17 @@ async function archive(row: AdminProductListItem): Promise<void> {
 .product-cell__cover {
   width: 44px;
   height: 32px;
-  border-radius: 4px;
-  background: var(--color-ink);
-  color: var(--color-surface);
+  border-radius: 9px;
+  background: linear-gradient(140deg, rgba(34, 211, 238, 0.22), rgba(59, 130, 246, 0.14));
+  border: 1px solid rgba(34, 211, 238, 0.24);
+  color: #9ff3fc;
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
   font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 600;
   flex-shrink: 0;
 }
 

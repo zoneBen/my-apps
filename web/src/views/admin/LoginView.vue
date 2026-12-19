@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { reactive, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { ElAlert, ElButton, ElForm, ElFormItem, ElInput, ElMessage } from 'element-plus'
 import 'element-plus/dist/index.css'
 import 'element-plus/theme-chalk/dark/css-vars.css'
@@ -45,6 +45,7 @@ async function submit(): Promise<void> {
 <template>
   <div class="admin-login">
     <div class="admin-login__glow" aria-hidden="true"></div>
+    <RouterLink to="/" class="admin-login__back">← 返回公开站</RouterLink>
     <el-form class="admin-login__card" label-position="top">
       <div class="admin-login__brand">
         <span class="brand__mark" aria-hidden="true">

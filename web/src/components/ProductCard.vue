@@ -46,8 +46,40 @@ const placeholder = computed(() => props.product.name.slice(0, 2) || 'AH')
       <p class="product-card__summary">{{ product.summary || '暂无简介' }}</p>
       <div class="product-card__footer">
         <div class="product-card__stats">
-          <span>♥ {{ formatCount(product.like_count) }}</span>
-          <span>◉ {{ formatCount(product.view_count) }}</span>
+          <span class="product-card__stat">
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path
+                d="M8 13.2S2.8 10.4 2.8 6.5a2.7 2.7 0 0 1 5.2-.9 2.7 2.7 0 0 1 5.2.9c0 3.9-5.2 6.7-5.2 6.7Z"
+                stroke="currentColor"
+                stroke-width="1.25"
+                stroke-linejoin="round"
+              />
+            </svg>
+            {{ formatCount(product.like_count) }}
+          </span>
+          <span class="product-card__stat">
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path
+                d="M1.8 8S4 3.8 8 3.8 14.2 8 14.2 8 12 12.2 8 12.2 1.8 8 1.8 8Z"
+                stroke="currentColor"
+                stroke-width="1.25"
+              />
+              <circle cx="8" cy="8" r="1.7" stroke="currentColor" stroke-width="1.25" />
+            </svg>
+            {{ formatCount(product.view_count) }}
+          </span>
+          <span class="product-card__stat">
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path
+                d="M8 2.5v7.2m0 0 2.7-2.7M8 9.7 5.3 7M3 13h10"
+                stroke="currentColor"
+                stroke-width="1.25"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            {{ formatCount(product.download_count) }}
+          </span>
         </div>
         <span v-if="rank" class="hot-item__rank">#{{ rank }}</span>
       </div>

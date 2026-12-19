@@ -234,12 +234,7 @@ async function removeNotice(notice: NoticeItem): Promise<void> {
 <template>
   <div class="notice-page">
     <div class="toolbar">
-      <div>
-        <div class="eyebrow">Security Notices</div>
-        <h2 style="margin: 4px 0 0; font-family: var(--font-display); font-size: 22px">
-          安全通知
-        </h2>
-      </div>
+      <span class="toolbar__desc">向指定平台或版本下发安全通知，支持置顶与用户确认标记。</span>
       <div style="flex: 1" />
       <ElButton @click="load">刷新</ElButton>
       <ElButton type="primary" @click="openCreate">新建通知</ElButton>

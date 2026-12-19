@@ -75,7 +75,10 @@ function refresh(): void {
     <section class="admin-page">
       <div class="live-head">
         <div>
-          <h2>产品实时状态</h2>
+          <h2 class="dashboard__live-title">
+            产品实时状态
+            <span class="live-badge"><i></i>LIVE</span>
+          </h2>
           <p>
             每 10 秒自动刷新<template v-if="live?.generated_at">
               · 最近更新 {{ formatDateTime(live.generated_at) }}
@@ -85,7 +88,12 @@ function refresh(): void {
         <ElButton size="small" @click="refresh">立即刷新</ElButton>
       </div>
 
-      <ElTable :data="live?.items ?? []" size="small" empty-text="暂无产品">
+      <ElTable
+        v-loading="liveQuery.isPending.value"
+        :data="live?.items ?? []"
+        size="small"
+        empty-text="暂无产品"
+      >
         <ElTableColumn label="产品" min-width="180">
           <template #default="{ row }">
             <strong>{{ row.name }}</strong>
