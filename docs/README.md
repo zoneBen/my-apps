@@ -18,6 +18,7 @@ AppHub 是面向**固件、镜像、手机 APP、PC 程序、CLI 程序**等软�
 | [08-security-operations.md](./08-security-operations.md) | 安全基线、限流、备份恢复、健康检查、后台任务、日志与监控 |
 | [09-open-api-ai.md](./09-open-api-ai.md) | 面向 AI 助手的 Open API + API Key 设计、上传工作流与安全边界 |
 | [10-roadmap.md](./10-roadmap.md) | 里程碑、验收标准、测试策略与首期范围边界 |
+| [11-m5-security-hardening.md](./11-m5-security-hardening.md) | M5 安全加固清单、测试现状、备份恢复/升级演练、发布检查清单 |
 
 ## 关键决策速览
 

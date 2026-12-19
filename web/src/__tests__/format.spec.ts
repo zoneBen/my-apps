@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatBytes, formatCount, formatDate } from '../utils/format'
+import { formatBytes, formatCount, formatDate, formatDateTime } from '../utils/format'
 
 describe('formatCount', () => {
   it('formats small and large counts', () => {
@@ -26,5 +26,7 @@ describe('formatDate', () => {
     expect(formatDate(null)).toBe('—')
     expect(formatDate(undefined)).toBe('—')
     expect(formatDate(0)).toContain('1970')
+    expect(formatDateTime(null)).toBe('—')
+    expect(formatDateTime(0)).toContain('1970')
   })
 })

@@ -13,7 +13,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::auth::{
-    clear_session_cookie, ip_key, optional_ip_key, session_cookie, user_agent, AdminContext,
+    clear_session_cookie, ip_key, optional_ip_key, origin_matches_host, session_cookie, user_agent,
+    AdminContext,
 };
 use crate::error::{ApiError, ApiResult};
 use crate::middleware::RequestId;
@@ -79,6 +80,9 @@ async fn login_inner(
     headers: HeaderMap,
     body: LoginBody,
 ) -> ApiResult<(AuthData, String)> {
+    if !origin_matches_host(&headers) {
+        return Err(ApiError::csrf_invalid());
+    }
     let username = body.username.trim().to_owned();
     if username.is_empty() || body.password.is_empty() {
         return Err(ApiError::validation("请输入用户名和密码"));

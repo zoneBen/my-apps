@@ -328,6 +328,39 @@ impl Database {
         }
     }
 
+    /// Write a consistent online SQLite snapshot to `target` using `VACUUM INTO`.
+    /// PostgreSQL deployments should use `pg_dump` instead.
+    pub async fn backup_sqlite_to(&self, target: &std::path::Path) -> Result<(), DbError> {
+        #[cfg(feature = "db-sqlite")]
+        if let Some(pool) = self.sqlite_pool() {
+            let file_name = target
+                .file_name()
+                .ok_or_else(|| DbError::Config("invalid backup path".to_owned()))?;
+            let parent = target
+                .parent()
+                .filter(|path| !path.as_os_str().is_empty())
+                .map(std::path::Path::to_path_buf)
+                .unwrap_or_else(|| PathBuf::from("."));
+            tokio::fs::create_dir_all(&parent).await?;
+            let destination = parent.join(file_name);
+            if destination.exists() {
+                return Err(DbError::Config(format!(
+                    "backup target already exists: {}",
+                    destination.display()
+                )));
+            }
+            let escaped = destination.to_string_lossy().replace('\'', "''");
+            sqlx::query(&format!("VACUUM INTO '{escaped}'"))
+                .execute(pool)
+                .await?;
+            return Ok(());
+        }
+        let _ = target;
+        Err(DbError::Config(
+            "backup command supports SQLite only; use pg_dump for PostgreSQL".to_owned(),
+        ))
+    }
+
     #[cfg(feature = "db-sqlite")]
     pub fn sqlite_pool(&self) -> Option<&sqlx::SqlitePool> {
         match self {
@@ -517,8 +550,23 @@ pub fn now_ms() -> i64 {
 }
 
 #[cfg(feature = "db-sqlite")]
+static SQLITE_MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations/sqlite");
+
+#[cfg(feature = "db-sqlite")]
+async fn sqlite_has_pending_migrations(pool: &sqlx::SqlitePool) -> bool {
+    let applied: Vec<i64> = sqlx::query_scalar("SELECT version FROM _sqlx_migrations")
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default();
+    SQLITE_MIGRATOR
+        .migrations
+        .iter()
+        .any(|migration| !applied.contains(&migration.version))
+}
+
+#[cfg(feature = "db-sqlite")]
 async fn run_sqlite_migrations(pool: &sqlx::SqlitePool) -> Result<(), DbError> {
-    sqlx::migrate!("../../migrations/sqlite").run(pool).await?;
+    SQLITE_MIGRATOR.run(pool).await?;
     Ok(())
 }
 
@@ -539,12 +587,27 @@ async fn connect_sqlite_path(path: &PathBuf, options: ConnectOptions) -> Result<
             tokio::fs::create_dir_all(parent).await?;
         }
     }
+    let existed = path.exists();
     let connect_options = sqlite_connect_options().filename(path);
     let pool = sqlx::sqlite::SqlitePoolOptions::new()
         .max_connections(options.max_connections.max(1))
         .connect_with(connect_options)
         .await?;
     if options.auto_migrate {
+        if existed && sqlite_has_pending_migrations(&pool).await {
+            let parent = path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .map(std::path::Path::to_path_buf)
+                .unwrap_or_else(|| PathBuf::from("."));
+            let backups_dir = parent.join("backups");
+            tokio::fs::create_dir_all(&backups_dir).await?;
+            let backup_path = backups_dir.join(format!("pre-migrate-{}.db", now_ms()));
+            let escaped = backup_path.to_string_lossy().replace('\'', "''");
+            sqlx::query(&format!("VACUUM INTO '{escaped}'"))
+                .execute(&pool)
+                .await?;
+        }
         run_sqlite_migrations(&pool).await?;
     }
     Ok(Database::Sqlite(pool))
@@ -671,5 +734,129 @@ mod tests {
             .expect("row");
         assert_eq!(row.string("name").expect("name"), "工具");
         assert_eq!(row.i64("sort_order").expect("sort"), 3);
+    }
+}
+
+#[cfg(all(test, feature = "db-sqlite"))]
+mod backup_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn sqlite_backup_restores_data_into_new_database() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("data").join("apphub.db");
+        let mut db = Database::connect(
+            &DbTarget::SqlitePath(db_path),
+            ConnectOptions {
+                max_connections: 2,
+                auto_migrate: true,
+            },
+        )
+        .await
+        .expect("connect");
+        let now = now_ms();
+        repo::categories::create_category(
+            &mut db,
+            &models::NewCategory {
+                id: "cat-backup".to_owned(),
+                slug: "backup".to_owned(),
+                name: "备份".to_owned(),
+                sort_order: 1,
+                now,
+            },
+        )
+        .await
+        .expect("seed category");
+
+        let backup_path = dir.path().join("restore").join("snapshot.db");
+        db.backup_sqlite_to(&backup_path).await.expect("backup");
+        assert!(backup_path.exists());
+        // Writing to an existing backup target must fail instead of overwriting.
+        assert!(db.backup_sqlite_to(&backup_path).await.is_err());
+
+        let mut restored = Database::connect(
+            &DbTarget::SqlitePath(backup_path),
+            ConnectOptions {
+                max_connections: 2,
+                auto_migrate: false,
+            },
+        )
+        .await
+        .expect("open restored db");
+        let categories = repo::categories::list_categories(&mut restored)
+            .await
+            .expect("list categories");
+        assert_eq!(categories.len(), 1);
+        assert_eq!(categories[0].slug, "backup");
+    }
+
+    #[tokio::test]
+    async fn sqlite_pre_migration_backup_runs_before_pending_migrations() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("data").join("apphub.db");
+        let mut db = Database::connect(
+            &DbTarget::SqlitePath(db_path.clone()),
+            ConnectOptions {
+                max_connections: 1,
+                auto_migrate: true,
+            },
+        )
+        .await
+        .expect("connect");
+        repo::settings::upsert_setting(&mut db, "test.key", "1", now_ms())
+            .await
+            .expect("seed setting");
+
+        // Simulate an older database where migration 2 has not been applied yet.
+        {
+            let pool = db.sqlite_pool().expect("pool");
+            sqlx::query("DROP INDEX IF EXISTS idx_notices_product_enabled")
+                .execute(pool)
+                .await
+                .expect("drop index");
+            sqlx::query("DELETE FROM _sqlx_migrations WHERE version = 2")
+                .execute(pool)
+                .await
+                .expect("remove migration record");
+        }
+        drop(db);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        let db = Database::connect(
+            &DbTarget::SqlitePath(db_path.clone()),
+            ConnectOptions {
+                max_connections: 1,
+                auto_migrate: true,
+            },
+        )
+        .await
+        .expect("reconnect and migrate");
+
+        let backups_dir = db_path.parent().expect("parent").join("backups");
+        let mut entries = tokio::fs::read_dir(&backups_dir)
+            .await
+            .expect("read backups dir");
+        let mut found = false;
+        while let Some(entry) = entries.next_entry().await.expect("entry") {
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("pre-migrate-")
+            {
+                found = true;
+            }
+        }
+        assert!(found, "pre-migrate backup should exist");
+
+        let pool = db.sqlite_pool().expect("pool");
+        let index_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' \
+             AND name = 'idx_notices_product_enabled'",
+        )
+        .fetch_one(pool)
+        .await
+        .expect("index query");
+        assert_eq!(index_count, 1);
     }
 }

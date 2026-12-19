@@ -136,6 +136,34 @@ pub fn session_cookie(token: &str, max_age_secs: i64, secure: bool) -> String {
     )
 }
 
+/// Reject cross-origin unsafe requests when an `Origin` header is present.
+/// Requests without `Origin` (curl, same-origin non-browser tools) are allowed.
+pub fn origin_matches_host(headers: &HeaderMap) -> bool {
+    let Some(origin) = headers
+        .get("origin")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+    else {
+        return true;
+    };
+    if origin.is_empty() || origin.eq_ignore_ascii_case("null") {
+        return false;
+    }
+    let Some(host) = headers
+        .get("host")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+    else {
+        return true;
+    };
+    let origin_host = origin
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(origin);
+    let origin_host = origin_host.split('/').next().unwrap_or("");
+    !host.is_empty() && origin_host.eq_ignore_ascii_case(host)
+}
+
 pub fn clear_session_cookie(secure: bool) -> String {
     let secure_flag = if secure { "; Secure" } else { "" };
     format!("{SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{secure_flag}")
@@ -167,6 +195,9 @@ pub async fn admin_guard(State(state): State<AppState>, mut req: Request, next: 
 
     let method = req.method().clone();
     if !matches!(method, Method::GET | Method::HEAD | Method::OPTIONS) {
+        if !origin_matches_host(req.headers()) {
+            return fail(ApiError::csrf_invalid());
+        }
         let provided = req
             .headers()
             .get("x-csrf-token")

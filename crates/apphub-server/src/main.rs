@@ -62,6 +62,12 @@ enum Command {
     },
     /// Internal entrypoint invoked by the Windows Service Control Manager
     RunService,
+    /// Create an online backup of the SQLite database (PostgreSQL: use pg_dump)
+    Backup {
+        /// Destination file path for the backup snapshot
+        #[arg(long, value_name = "PATH")]
+        out: PathBuf,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -116,6 +122,7 @@ async fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Command::Serve => serve(cli.config, cli.data_dir).await,
+        Command::Backup { out } => backup_command(cli.config, cli.data_dir, out).await,
         Command::Admin { command } => admin_command(cli.config, cli.data_dir, command).await,
         Command::InstallService { exe_path } => {
             #[cfg(windows)]
@@ -252,6 +259,34 @@ where
 
     flush_views(&shutdown_state).await;
     info!("AppHub server stopped");
+    Ok(())
+}
+
+async fn backup_command(
+    config_arg: Option<PathBuf>,
+    data_dir_arg: Option<PathBuf>,
+    out: PathBuf,
+) -> Result<()> {
+    let loaded = Config::load(config_arg, data_dir_arg)?;
+    let target = loaded.db_target()?;
+    if let apphub_db::DbTarget::SqlitePath(path) = &target {
+        if !path.exists() {
+            bail!("database file not found: {}", path.display());
+        }
+    }
+    let db = Database::connect(
+        &target,
+        ConnectOptions {
+            max_connections: 1,
+            auto_migrate: false,
+        },
+    )
+    .await
+    .context("failed to connect to database")?;
+    db.backup_sqlite_to(&out)
+        .await
+        .context("failed to create backup")?;
+    println!("backup written to {}", out.display());
     Ok(())
 }
 

@@ -9,6 +9,7 @@ use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use tokio::io::AsyncReadExt;
 use uuid::Uuid;
 
 use crate::auth::AdminContext;
@@ -401,11 +402,30 @@ async fn complete_upload(
             }
         })?;
 
+    let content_type = if matches!(session.purpose.as_str(), "image" | "video") {
+        let object_path = state
+            .storage
+            .object_path(&assembled.storage_key)
+            .map_err(|err| ApiError::internal(format!("invalid storage key: {err}")))?;
+        match sniff_media_type(&object_path, &session.purpose).await {
+            Some(mime) => mime.to_owned(),
+            None => {
+                let _ = state.storage.delete(&assembled.storage_key).await;
+                return Err(ApiError::validation_details(
+                    "文件内容与媒体类型不匹配或不受支持（图片支持 PNG/JPEG/WebP/GIF，视频支持 MP4/WebM）",
+                    json!({ "field": "purpose" }),
+                ));
+            }
+        }
+    } else {
+        session.content_type.clone()
+    };
+
     let file_record = FileRecord {
         id: file_id.clone(),
         storage_key: assembled.storage_key.clone(),
         original_name: session.filename.clone(),
-        content_type: session.content_type.clone(),
+        content_type,
         size_bytes: assembled.size_bytes as i64,
         sha256: assembled.sha256.clone(),
         visibility: "private".to_owned(),
@@ -556,4 +576,37 @@ async fn admin_delete_file(
         tracing::warn!(error = %err, file_id = %file_id, "failed to delete stored object");
     }
     Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// Detect supported image/video media types from magic bytes.
+async fn sniff_media_type(path: &std::path::Path, purpose: &str) -> Option<&'static str> {
+    let mut file = tokio::fs::File::open(path).await.ok()?;
+    let mut buf = [0u8; 16];
+    let read = file.read(&mut buf).await.ok()?;
+    let data = &buf[..read];
+    match purpose {
+        "image" => {
+            if data.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+                Some("image/png")
+            } else if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
+                Some("image/jpeg")
+            } else if data.len() >= 12 && &data[0..4] == b"RIFF" && &data[8..12] == b"WEBP" {
+                Some("image/webp")
+            } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
+                Some("image/gif")
+            } else {
+                None
+            }
+        }
+        "video" => {
+            if data.len() >= 12 && &data[4..8] == b"ftyp" {
+                Some("video/mp4")
+            } else if data.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
+                Some("video/webm")
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
 }
