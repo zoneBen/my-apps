@@ -217,42 +217,53 @@ const typeLabels: Record<string, string> = {
 <style scoped>
 .detail-stats {
   display: flex;
-  gap: 16px;
+  gap: 12px;
   flex-wrap: wrap;
+  align-items: center;
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 12px;
   color: var(--color-ink-muted);
-  margin-top: 12px;
+  margin-top: 16px;
+}
+
+.detail-stats > span {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(96, 165, 250, 0.16);
+  background: rgba(8, 18, 42, 0.5);
 }
 
 .detail-tags {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
-  margin-top: 12px;
+  margin-top: 14px;
 }
 
 .detail-tag {
   font-family: var(--font-mono);
-  font-size: 12px;
-  padding: 2px 8px;
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-sm);
+  font-size: 11px;
+  padding: 3px 10px;
+  border: 1px solid rgba(34, 211, 238, 0.24);
+  border-radius: 999px;
+  color: #8eedfa;
+  background: rgba(34, 211, 238, 0.06);
 }
 
 .detail-gallery {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
   gap: 12px;
-  margin-top: 24px;
+  margin-top: 26px;
 }
 
 .detail-gallery figure {
   margin: 0;
-  border: 1px solid var(--color-line);
+  border: 1px solid rgba(96, 165, 250, 0.18);
   border-radius: var(--radius-md);
   overflow: hidden;
-  background: var(--color-ink);
+  background: #050d22;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
 }
 
 .detail-gallery img,
@@ -263,15 +274,18 @@ const typeLabels: Record<string, string> = {
 }
 
 .detail-section {
-  margin-top: 32px;
-  padding-top: 24px;
-  border-top: 1px solid var(--color-line);
+  margin-top: 34px;
+  padding-top: 26px;
+  border-top: 1px solid rgba(96, 165, 250, 0.14);
 }
 
 .detail-section h2 {
   font-family: var(--font-display);
-  font-size: 24px;
-  margin: 0 0 12px;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: #eef7ff;
+  margin: 0 0 14px;
 }
 
 .detail-description,
@@ -281,20 +295,28 @@ const typeLabels: Record<string, string> = {
   font-family: var(--font-body);
   margin: 0;
   font-size: 14px;
-  line-height: 1.7;
+  line-height: 1.8;
+  color: #b9cce8;
 }
 
 .release-list {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
 }
 
 .release-item {
-  border: 1px solid var(--color-line);
+  border: 1px solid rgba(96, 165, 250, 0.16);
   border-radius: var(--radius-md);
-  padding: 16px;
-  background: #fffdf8;
+  padding: 18px;
+  background: rgba(7, 16, 38, 0.56);
+  backdrop-filter: blur(12px);
+  transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-normal) var(--ease-out);
+}
+
+.release-item:hover {
+  border-color: rgba(34, 211, 238, 0.32);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.3), 0 0 22px rgba(34, 211, 238, 0.08);
 }
 
 .release-item__head {
@@ -303,6 +325,7 @@ const typeLabels: Record<string, string> = {
   gap: 12px;
   flex-wrap: wrap;
   align-items: baseline;
+  color: #e9f5ff;
 }
 
 .release-notes {
@@ -324,19 +347,22 @@ const typeLabels: Record<string, string> = {
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
-  padding-top: 8px;
-  border-top: 1px dashed var(--color-line);
+  padding-top: 9px;
+  border-top: 1px dashed rgba(96, 165, 250, 0.16);
 }
 
 .artifact-name {
   font-family: var(--font-mono);
   font-size: 13px;
+  color: #cdefff;
   flex: 1;
   min-width: 160px;
 }
 
 .artifact-download {
-  padding: 4px 12px;
+  min-height: 32px;
+  padding: 0 14px;
   font-size: 12px;
+  border-radius: 9px;
 }
 </style>

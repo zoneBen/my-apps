@@ -66,9 +66,9 @@ const labels = computed(() =>
 const trafficSeries = computed(() => {
   const items = metrics.value?.items ?? []
   return [
-    { name: '浏览', color: '#4f46e5', values: items.map((point) => point.views) },
-    { name: '下载', color: '#ff4d1c', values: items.map((point) => point.downloads) },
-    { name: '新增安装', color: '#1f7a4d', values: items.map((point) => point.new_installs) },
+    { name: '浏览', color: '#38bdf8', values: items.map((point) => point.views) },
+    { name: '下载', color: '#22d3ee', values: items.map((point) => point.downloads) },
+    { name: '新增安装', color: '#a78bfa', values: items.map((point) => point.new_installs) },
   ]
 })
 const onlineSeries = computed(() => {
@@ -76,10 +76,10 @@ const onlineSeries = computed(() => {
   return [
     {
       name: '平均在线',
-      color: '#4f46e5',
+      color: '#38bdf8',
       values: items.map((point) => Number(point.avg_online.toFixed(2))),
     },
-    { name: '峰值在线', color: '#ff4d1c', values: items.map((point) => point.peak_online) },
+    { name: '峰值在线', color: '#fbbf24', values: items.map((point) => point.peak_online) },
   ]
 })
 </script>
@@ -176,10 +176,12 @@ const onlineSeries = computed(() => {
 }
 
 .panel-card {
-  background: #ffffff;
-  border: 1px solid #e5e7eb;
-  border-radius: 8px;
+  background: linear-gradient(158deg, rgba(14, 29, 64, 0.62), rgba(5, 12, 32, 0.58));
+  border: 1px solid rgba(96, 165, 250, 0.16);
+  border-radius: var(--radius-md);
   padding: var(--space-5);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.3);
 }
 
 .panel-card h3 {

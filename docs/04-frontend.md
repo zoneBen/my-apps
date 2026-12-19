@@ -120,49 +120,55 @@ web/
 
 ### 5.1 视觉定位
 
-**“工业档案 / 科技作品集”编辑感**，而非通用 SaaS 模板：
+**“未来科技感 / 深空数据平台”**，而非通用 SaaS 模板：
 
-- 浅色纸张底（`#F3EFE6` 一类暖白）+ 墨黑文字（`#16150F`）+ 单一高饱和信号色（如安全橙 `#FF4D1C`）做强调与交互；成功/警告等状态色另设语义变量。
-- 大字号衬线展示标题（系统可用字体栈：`"Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", serif`，不加载网络字体），正文用无衬线系统栈，编号/版本/统计用等宽字体栈。
-- 首页采用**非对称编辑布局**：首屏大图精选（1 个主推 + 2 个次推，可配置数量），下方“最新”“最火”用横向列表/编号榜而非等宽卡片网格；清晰区分三榜的视觉节奏。
-- 动效克制：仅 `transform`/`opacity`；尊重 `prefers-reduced-motion`；列表进入用淡入位移，不做滚动劫持。
-- 状态完整：骨架屏（加载）、空状态（带搜索建议）、错误重试、图片加载失败占位；键盘焦点可见（`:focus-visible`）。
+- 深海军蓝 / 墨黑底色（`#030712`–`#050B1D`）+ 荧光青（`#22D3EE`）与电光蓝（`#3B82F6`）强调色；成功/警告/危险使用独立语义色，保证暗色下对比度。
+- 毛玻璃卡片（半透明深蓝底 + 细描边 + `backdrop-filter`）、柔和霓虹辉光、背景发光网格与缓慢漂移的光束；数据节点、网络连线与 3D 倾斜设备模型构建层次感。
+- 展示标题使用现代几何无衬线系统字体栈（`Space Grotesk` / `MiSans` / `HarmonyOS Sans SC` 等，不加载网络字体），正文使用无衬线系统栈，编号、版本、统计与标签使用等宽字体栈。
+- 首页顶部为**全宽大横屏 APP 宣传 Hero**：左侧大标题与行动入口，右侧为悬浮智能手机模型（展示资产总览、健康度环图、流量柱状图与版本列表），周围悬浮实时在线、最新发布、SHA-256 校验玻璃卡片，并以 SVG 网络连线与发光六边形数据节点串联；下方接四格平台能力条。
+- 动效克制：仅 `transform`/`opacity`/`stroke-dashoffset` 等合成友好属性；尊重 `prefers-reduced-motion`；不做滚动劫持。
+- 状态完整：加载、空状态、错误重试、图片占位；键盘焦点可见（`:focus-visible`）；移动端自适应缩放 Hero 场景并堆叠布局。
 
 ### 5.2 设计令牌（示例）
 
 ```css
 :root {
-  --color-paper: #f3efe6;
-  --color-surface: #fffdf8;
-  --color-ink: #16150f;
-  --color-ink-muted: #6b665b;
-  --color-line: #d8d2c4;
-  --color-accent: #ff4d1c;
-  --color-accent-ink: #ffffff;
+  --bg-base: #030712;
+  --bg-deep: #050b1d;
+  --color-surface: rgba(11, 22, 52, 0.62);
+  --color-ink: #e8f2ff;
+  --color-ink-muted: #8ba2c7;
+  --color-line: rgba(96, 165, 250, 0.18);
+  --color-accent: #22d3ee;
+  --color-accent-2: #3b82f6;
+  --color-accent-3: #8b5cf6;
+  --color-accent-ink: #02131f;
 
-  --font-display: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", serif;
-  --font-body: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-  --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --font-display: "Space Grotesk", "MiSans", "HarmonyOS Sans SC", "PingFang SC", sans-serif;
+  --font-body: "Inter", "MiSans", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", "SFMono-Regular", Menlo, Consolas, monospace;
 
   --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
   --space-6: 24px; --space-8: 32px; --space-12: 48px; --space-16: 64px;
 
-  --radius-sm: 2px; --radius-md: 6px;
+  --radius-sm: 10px; --radius-md: 18px; --radius-lg: 28px;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-  --duration-fast: 150ms; --duration-normal: 280ms;
+  --duration-fast: 160ms; --duration-normal: 300ms;
 }
 ```
 
-后台沿用 Element Plus 但覆盖主题令牌：中性冷灰画布、信息密度优先、表格斑马纹弱化、主要操作色与公开站信号色一致以保持品牌连续；不追求“大圆角卡片堆叠”。
+后台沿用 Element Plus 并启用暗色主题，覆盖主题令牌（`element-theme.css` + `admin.css`）：深蓝网格画布、毛玻璃侧栏与卡片、青色主操作色与公开站一致，表格与弹窗统一暗色玻璃质感；信息密度优先，表格斑马纹弱化。
 
 ### 5.3 页面构成
 
 **首页**
-- 顶部导航：品牌名、产品列表、后台入口（不显眼）。
-- Hero / 优秀作品：精选产品大卡（主图/主视频封面、名称、摘要、类型标签、点赞/浏览数、主版本号），最多 8 个；`featured_rank` 决定顺序。
-- 最新作品：按发布时间倒序的横向/网格列表（移动端单列）；展示封面、名称、摘要、类型、发布时间。
-- 最火作品：带序号榜单（1–10），展示热度相关的点赞/浏览/下载数据，点击进入详情。
-- 页脚：版本/关于/管理入口。
+- 顶部导航：玻璃吸顶栏、六边形品牌标志、产品列表与管理后台入口。
+- 全宽 Hero 宣传区：大标题、行动按钮、展示作品/分发架构/开放协议指标，右侧手机模型与悬浮玻璃卡片、SVG 数据网络、六边形节点和发光网格背景。
+- 平台能力条：统一资产库、分片断点续传、心跳与灰度升级、AI / CI 开放接口四格玻璃卡片。
+- 优秀作品：精选产品玻璃大卡（主图/主视频封面、名称、摘要、类型标签、点赞/浏览数、主版本号），最多 8 个；`featured_rank` 决定顺序。
+- 最新作品：按发布时间倒序的玻璃卡片网格（移动端单列）；展示封面、名称、摘要、类型、发布时间。
+- 最火作品：带序号玻璃榜单（1–10），展示热度相关的点赞/浏览/下载数据，点击进入详情。
+- 页脚：品牌与产品类型说明。
 
 **产品列表页 `/products`**
 - 搜索框（防抖 300ms，同步 URL query `?q=`），类型筛选（固件/镜像/APP/PC/CLI）、分类筛选、排序（最新/最火/最多赞/最多浏览/最多下载）；筛选状态写入 URL，便于分享与刷新恢复。

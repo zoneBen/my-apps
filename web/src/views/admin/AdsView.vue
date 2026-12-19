@@ -317,7 +317,7 @@ async function removeAd(ad: SplashAd): Promise<void> {
                 v-if="form.media_type === 'image'"
                 :src="form.media_preview_url"
                 alt="广告预览"
-                style="max-width: 180px; border-radius: 6px; border: 1px solid #eee"
+                style="max-width: 180px; border-radius: 10px; border: 1px solid rgba(96, 165, 250, 0.2)"
               />
               <span v-else class="muted" style="font-size: 12px">
                 已选择视频文件（{{ form.media_file_id.slice(0, 8) }}…）

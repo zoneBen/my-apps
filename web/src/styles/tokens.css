@@ -1,20 +1,49 @@
 :root {
-  --color-paper: #f3efe6;
-  --color-surface: #fffdf8;
-  --color-surface-muted: #ebe5d8;
-  --color-ink: #16150f;
-  --color-ink-muted: #6b665b;
-  --color-line: #d8d2c4;
-  --color-accent: #ff4d1c;
-  --color-accent-ink: #ffffff;
-  --color-success: #1f7a4d;
-  --color-warning: #b26a00;
-  --color-danger: #c62828;
+  color-scheme: dark;
 
-  --font-display: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", Georgia, serif;
-  --font-body: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-  --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  /* Surfaces */
+  --bg-base: #030712;
+  --bg-deep: #050b1d;
+  --bg-elevated: #081226;
+  --color-paper: #04091a;
+  --color-surface: rgba(11, 22, 52, 0.62);
+  --color-surface-strong: rgba(13, 26, 61, 0.86);
+  --color-surface-muted: rgba(7, 15, 38, 0.72);
+  --color-panel: rgba(10, 20, 46, 0.58);
+  --color-panel-line: rgba(96, 165, 250, 0.16);
 
+  /* Text */
+  --color-ink: #e8f2ff;
+  --color-ink-soft: #c2d4f0;
+  --color-ink-muted: #8ba2c7;
+  --color-ink-faint: #5d7398;
+
+  /* Lines & accents */
+  --color-line: rgba(96, 165, 250, 0.18);
+  --color-line-strong: rgba(34, 211, 238, 0.42);
+  --color-accent: #22d3ee;
+  --color-accent-2: #3b82f6;
+  --color-accent-3: #8b5cf6;
+  --color-accent-ink: #02131f;
+  --color-success: #34d399;
+  --color-warning: #fbbf24;
+  --color-danger: #fb7185;
+
+  /* Glow & depth */
+  --glow-cyan: 0 0 24px rgba(34, 211, 238, 0.35);
+  --glow-blue: 0 0 40px rgba(59, 130, 246, 0.3);
+  --shadow-card: 0 24px 60px rgba(0, 0, 0, 0.45);
+  --gradient-accent: linear-gradient(110deg, #67e8f9 0%, #22d3ee 34%, #3b82f6 100%);
+  --gradient-button: linear-gradient(120deg, #22d3ee 0%, #2f8df7 55%, #6366f1 100%);
+
+  /* Typography */
+  --font-display: "Space Grotesk", "MiSans", "HarmonyOS Sans SC", "PingFang SC",
+    "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+  --font-body: "Inter", "MiSans", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei",
+    "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", "SFMono-Regular", Menlo, Consolas, monospace;
+
+  /* Spacing */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -25,13 +54,18 @@
   --space-10: 40px;
   --space-12: 48px;
   --space-16: 64px;
+  --space-20: 80px;
 
-  --radius-sm: 2px;
-  --radius-md: 6px;
+  /* Radii & motion */
+  --radius-sm: 10px;
+  --radius-md: 18px;
+  --radius-lg: 28px;
+  --radius-pill: 999px;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-  --duration-fast: 150ms;
-  --duration-normal: 280ms;
+  --duration-fast: 160ms;
+  --duration-normal: 300ms;
+  --duration-slow: 600ms;
 
-  --page-max-width: 1180px;
-  --header-height: 64px;
+  --page-max-width: 1240px;
+  --header-height: 72px;
 }

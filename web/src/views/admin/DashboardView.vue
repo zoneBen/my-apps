@@ -138,19 +138,42 @@ function refresh(): void {
 }
 
 .dashboard__tile {
-  background: #ffffff;
-  border: 1px solid #e5e7eb;
-  border-radius: 8px;
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(155deg, rgba(15, 32, 70, 0.62), rgba(6, 13, 34, 0.56));
+  border: 1px solid rgba(96, 165, 250, 0.16);
+  border-radius: 16px;
   padding: var(--space-4);
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
+  backdrop-filter: blur(14px);
+  transition: border-color var(--duration-normal) var(--ease-out), box-shadow var(--duration-normal) var(--ease-out), transform var(--duration-normal) var(--ease-out);
+}
+
+.dashboard__tile::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 14px;
+  right: 14px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(34, 211, 238, 0.55), transparent);
+  opacity: 0.55;
+}
+
+.dashboard__tile:hover {
+  transform: translateY(-2px);
+  border-color: rgba(34, 211, 238, 0.36);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.35), 0 0 22px rgba(34, 211, 238, 0.1);
 }
 
 .dashboard__tile strong {
   font-family: var(--font-mono);
   font-size: 26px;
   line-height: 1.2;
+  color: #eafcff;
+  text-shadow: 0 0 18px rgba(34, 211, 238, 0.28);
 }
 
 .dashboard__tile .muted {

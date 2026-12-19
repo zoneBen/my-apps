@@ -426,10 +426,12 @@ async function save(): Promise<void> {
 }
 
 .panel-card {
-  background: #ffffff;
-  border: 1px solid #e5e7eb;
-  border-radius: 8px;
+  background: linear-gradient(158deg, rgba(14, 29, 64, 0.62), rgba(5, 12, 32, 0.58));
+  border: 1px solid rgba(96, 165, 250, 0.16);
+  border-radius: var(--radius-md);
   padding: var(--space-5);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.3);
 }
 
 .panel-card h3,
@@ -454,9 +456,9 @@ async function save(): Promise<void> {
 .cover-preview {
   width: 200px;
   aspect-ratio: 16 / 10;
-  border: 1px dashed #d7dbe0;
-  border-radius: 6px;
-  background: #f7f8fa;
+  border: 1px dashed rgba(96, 165, 250, 0.32);
+  border-radius: 12px;
+  background: rgba(6, 14, 34, 0.62);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -482,11 +484,12 @@ async function save(): Promise<void> {
 }
 
 .gallery-item {
-  border: 1px solid #e5e7eb;
-  border-radius: 6px;
+  border: 1px solid rgba(96, 165, 250, 0.18);
+  border-radius: 12px;
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  background: rgba(6, 14, 34, 0.42);
 }
 
 .gallery-item img {

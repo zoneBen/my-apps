@@ -6,12 +6,24 @@ import {
   ElButton,
   ElContainer,
   ElHeader,
+  ElIcon,
   ElMain,
   ElMenu,
   ElMenuItem,
   ElMessage,
 } from 'element-plus'
+import {
+  Bell,
+  Box,
+  DataBoard,
+  Document,
+  Key,
+  Picture,
+  Setting,
+} from '@element-plus/icons-vue'
 import 'element-plus/dist/index.css'
+import 'element-plus/theme-chalk/dark/css-vars.css'
+import '../styles/element-theme.css'
 import { useAuthStore } from '../stores/auth'
 
 const route = useRoute()
@@ -30,26 +42,62 @@ async function handleLogout(): Promise<void> {
 
 <template>
   <el-container class="admin-shell">
-    <el-aside width="220px" class="admin-aside">
+    <el-aside width="232px" class="admin-aside">
       <div class="admin-aside__brand">
-        <span class="brand__mark" aria-hidden="true"></span>
-        AppHub
+        <span class="brand__mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" fill="none">
+            <path
+              d="M16 2.8 27.4 9.4v13.2L16 29.2 4.6 22.6V9.4L16 2.8Z"
+              stroke="currentColor"
+              stroke-width="1.6"
+            />
+            <circle cx="16" cy="16" r="4" fill="currentColor" fill-opacity=".35" stroke="currentColor" stroke-width="1.4" />
+          </svg>
+        </span>
+        <span class="brand__text">AppHub<span class="brand__dot">.</span></span>
+        <span class="admin-aside__tag">ADMIN</span>
       </div>
       <el-menu router :default-active="route.path" class="admin-menu">
-        <el-menu-item index="/admin/dashboard">数据概览</el-menu-item>
-        <el-menu-item index="/admin/products">产品管理</el-menu-item>
-        <el-menu-item index="/admin/ads">开屏广告</el-menu-item>
-        <el-menu-item index="/admin/notices">安全通知</el-menu-item>
-        <el-menu-item index="/admin/api-keys">API 密钥</el-menu-item>
-        <el-menu-item index="/admin/audit">审计日志</el-menu-item>
-        <el-menu-item index="/admin/settings">系统设置</el-menu-item>
+        <el-menu-item index="/admin/dashboard">
+          <ElIcon><DataBoard /></ElIcon>
+          <span>数据概览</span>
+        </el-menu-item>
+        <el-menu-item index="/admin/products">
+          <ElIcon><Box /></ElIcon>
+          <span>产品管理</span>
+        </el-menu-item>
+        <el-menu-item index="/admin/ads">
+          <ElIcon><Picture /></ElIcon>
+          <span>开屏广告</span>
+        </el-menu-item>
+        <el-menu-item index="/admin/notices">
+          <ElIcon><Bell /></ElIcon>
+          <span>安全通知</span>
+        </el-menu-item>
+        <el-menu-item index="/admin/api-keys">
+          <ElIcon><Key /></ElIcon>
+          <span>API 密钥</span>
+        </el-menu-item>
+        <el-menu-item index="/admin/audit">
+          <ElIcon><Document /></ElIcon>
+          <span>审计日志</span>
+        </el-menu-item>
+        <el-menu-item index="/admin/settings">
+          <ElIcon><Setting /></ElIcon>
+          <span>系统设置</span>
+        </el-menu-item>
       </el-menu>
+      <div class="admin-aside__foot">
+        <span class="admin-aside__pulse"></span>
+        <span>SYSTEM ONLINE</span>
+      </div>
     </el-aside>
 
-    <el-container>
+    <el-container class="admin-workspace">
       <el-header class="admin-header">
         <span class="admin-header__title">{{ pageTitle }}</span>
         <div class="admin-header__user">
+          <span class="admin-header__avatar" aria-hidden="true">{{ username.slice(0, 1).toUpperCase() }}</span>
           <span>{{ username }}</span>
           <el-button size="small" @click="handleLogout">退出登录</el-button>
         </div>

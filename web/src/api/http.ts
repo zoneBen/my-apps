@@ -117,6 +117,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
 }
 
 export function getErrorMessage(error: unknown): string {
+  if (error === null || error === undefined) return ''
   if (error instanceof ApiError) return error.message
   if (error instanceof Error) return error.message
   return '发生未知错误'

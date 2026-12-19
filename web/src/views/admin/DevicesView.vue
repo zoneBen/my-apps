@@ -258,9 +258,11 @@ function refresh(): void {
 }
 
 .panel-card {
-  background: #ffffff;
-  border: 1px solid #e5e7eb;
-  border-radius: 8px;
+  background: linear-gradient(158deg, rgba(14, 29, 64, 0.62), rgba(5, 12, 32, 0.58));
+  border: 1px solid rgba(96, 165, 250, 0.16);
+  border-radius: var(--radius-md);
   padding: var(--space-5);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.3);
 }
 </style>

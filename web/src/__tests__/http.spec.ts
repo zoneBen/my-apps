@@ -112,5 +112,7 @@ describe('apiRequest', () => {
     })
     expect(getErrorMessage('plain failure')).toBe('发生未知错误')
     expect(getErrorMessage(new Error('boom'))).toBe('boom')
+    expect(getErrorMessage(null)).toBe('')
+    expect(getErrorMessage(undefined)).toBe('')
   })
 })

@@ -77,7 +77,7 @@ const lastLabel = computed(() => props.labels[props.labels.length - 1] ?? '')
           :x2="width - padX"
           :y1="line.y"
           :y2="line.y"
-          stroke="#eef0f3"
+          stroke="rgba(96, 165, 250, 0.14)"
           stroke-width="1"
         />
         <text :x="4" :y="line.y + 3" class="metrics-chart__axis">{{ line.label }}</text>
@@ -142,6 +142,6 @@ const lastLabel = computed(() => props.labels[props.labels.length - 1] ?? '')
 .metrics-chart__axis {
   font-family: var(--font-mono);
   font-size: 10px;
-  fill: #8a9199;
+  fill: #7e99c0;
 }
 </style>

@@ -3,6 +3,8 @@ import { reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElAlert, ElButton, ElForm, ElFormItem, ElInput, ElMessage } from 'element-plus'
 import 'element-plus/dist/index.css'
+import 'element-plus/theme-chalk/dark/css-vars.css'
+import '../../styles/element-theme.css'
 import { useAuthStore } from '../../stores/auth'
 import { getErrorMessage } from '../../api/http'
 
@@ -42,8 +44,22 @@ async function submit(): Promise<void> {
 
 <template>
   <div class="admin-login">
+    <div class="admin-login__glow" aria-hidden="true"></div>
     <el-form class="admin-login__card" label-position="top">
-      <div class="eyebrow">Admin Console</div>
+      <div class="admin-login__brand">
+        <span class="brand__mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" fill="none">
+            <path
+              d="M16 2.8 27.4 9.4v13.2L16 29.2 4.6 22.6V9.4L16 2.8Z"
+              stroke="currentColor"
+              stroke-width="1.6"
+            />
+            <circle cx="16" cy="16" r="4" fill="currentColor" fill-opacity=".35" stroke="currentColor" stroke-width="1.4" />
+          </svg>
+        </span>
+        <span>AppHub<span class="brand__dot">.</span></span>
+      </div>
+      <div class="eyebrow">Admin Console · Secure Access</div>
       <h1>登录管理后台</h1>
 
       <el-form-item label="用户名">

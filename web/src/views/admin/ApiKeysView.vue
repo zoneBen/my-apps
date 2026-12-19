@@ -325,12 +325,12 @@ async function revoke(key: ApiKeyItem): Promise<void> {
 }
 
 .hint-box {
-  background: #f7f8fa;
-  border: 1px solid #e5e7eb;
-  border-radius: 6px;
+  background: rgba(8, 20, 46, 0.62);
+  border: 1px solid rgba(96, 165, 250, 0.2);
+  border-radius: 12px;
   padding: 10px 14px;
   font-size: 13px;
-  color: #57606a;
+  color: var(--color-ink-muted);
   line-height: 1.7;
 }
 
@@ -352,7 +352,7 @@ async function revoke(key: ApiKeyItem): Promise<void> {
 }
 
 .warn-text {
-  color: #b26a00;
+  color: #fcd34d;
   font-size: 13px;
   margin: 0 0 12px;
 }
