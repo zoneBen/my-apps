@@ -187,7 +187,6 @@ jobs:
             cp "$FOUND" "$BIN"
           fi
           mkdir -p dist
-          cp "$BIN" dist/apphub
       - name: Build deb package
         run: |
           set -euo pipefail
