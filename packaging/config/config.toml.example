@@ -34,3 +34,9 @@ session_idle_hours = 12                         # idle timeout
 chunk_size_bytes = 8388608                      # default chunk size: 8 MiB
 max_size_bytes = 4294967296                     # per-file limit: 4 GiB
 session_ttl_hours = 24                          # unfinished uploads expire after 24h
+
+[client]
+online_window_sec = 300                         # device counts as online within this window
+heartbeat_interval_sec = 60                     # suggested heartbeat interval
+min_heartbeat_interval_sec = 30
+max_heartbeat_interval_sec = 3600

@@ -20,13 +20,13 @@ pub struct Config {
     pub log: LogConfig,
     pub auth: AuthConfig,
     pub upload: UploadConfig,
+    pub client: ClientConfig,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct ServerConfig {
     pub listen: String,
-    #[allow(dead_code)]
     pub public_base_url: String,
     pub cookie_secure: bool,
     #[allow(dead_code)]
@@ -133,6 +133,26 @@ impl Default for UploadConfig {
             chunk_size_bytes: 8 * 1024 * 1024,
             max_size_bytes: 4 * 1024 * 1024 * 1024,
             session_ttl_hours: 24,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct ClientConfig {
+    pub online_window_sec: i64,
+    pub heartbeat_interval_sec: i64,
+    pub min_heartbeat_interval_sec: i64,
+    pub max_heartbeat_interval_sec: i64,
+}
+
+impl Default for ClientConfig {
+    fn default() -> Self {
+        Self {
+            online_window_sec: 300,
+            heartbeat_interval_sec: 60,
+            min_heartbeat_interval_sec: 30,
+            max_heartbeat_interval_sec: 3600,
         }
     }
 }
@@ -286,6 +306,21 @@ fn validate(config: &Config) -> Result<()> {
     if config.auth.session_ttl_hours <= 0 || config.auth.session_idle_hours <= 0 {
         bail!("auth session ttl/idle hours must be greater than 0");
     }
+    let client = &config.client;
+    if !(10..=86_400).contains(&client.online_window_sec) {
+        bail!("client.online_window_sec must be between 10 and 86400");
+    }
+    if !(10..=86_400).contains(&client.min_heartbeat_interval_sec)
+        || !(10..=86_400).contains(&client.max_heartbeat_interval_sec)
+        || client.min_heartbeat_interval_sec > client.max_heartbeat_interval_sec
+    {
+        bail!("client heartbeat interval bounds are invalid");
+    }
+    if client.heartbeat_interval_sec < client.min_heartbeat_interval_sec
+        || client.heartbeat_interval_sec > client.max_heartbeat_interval_sec
+    {
+        bail!("client.heartbeat_interval_sec must be within min/max bounds");
+    }
     Ok(())
 }
 
@@ -359,6 +394,26 @@ where
         config.auth.session_idle_hours = value
             .parse()
             .context("invalid APPHUB__AUTH__SESSION_IDLE_HOURS (expected integer)")?;
+    }
+    if let Some(value) = lookup("CLIENT__ONLINE_WINDOW_SEC") {
+        config.client.online_window_sec = value
+            .parse()
+            .context("invalid APPHUB__CLIENT__ONLINE_WINDOW_SEC (expected integer)")?;
+    }
+    if let Some(value) = lookup("CLIENT__HEARTBEAT_INTERVAL_SEC") {
+        config.client.heartbeat_interval_sec = value
+            .parse()
+            .context("invalid APPHUB__CLIENT__HEARTBEAT_INTERVAL_SEC (expected integer)")?;
+    }
+    if let Some(value) = lookup("CLIENT__MIN_HEARTBEAT_INTERVAL_SEC") {
+        config.client.min_heartbeat_interval_sec = value
+            .parse()
+            .context("invalid APPHUB__CLIENT__MIN_HEARTBEAT_INTERVAL_SEC (expected integer)")?;
+    }
+    if let Some(value) = lookup("CLIENT__MAX_HEARTBEAT_INTERVAL_SEC") {
+        config.client.max_heartbeat_interval_sec = value
+            .parse()
+            .context("invalid APPHUB__CLIENT__MAX_HEARTBEAT_INTERVAL_SEC (expected integer)")?;
     }
     Ok(())
 }

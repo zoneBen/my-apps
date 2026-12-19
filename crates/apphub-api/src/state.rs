@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use apphub_db::Database;
@@ -20,9 +21,15 @@ pub struct AppState {
     pub upload_chunk_size_bytes: i64,
     pub upload_max_size_bytes: i64,
     pub upload_session_ttl_hours: i64,
+    pub public_base_url: String,
+    pub online_window_seconds: i64,
+    pub heartbeat_interval_seconds: i64,
+    pub min_heartbeat_interval_seconds: i64,
+    pub max_heartbeat_interval_seconds: i64,
     pub login_limiter: Arc<Mutex<LoginLimiter>>,
     pub rate_limiter: Arc<Mutex<RateLimiter>>,
     pub view_tracker: Arc<Mutex<ViewTracker>>,
+    pub nonce_cache: Arc<Mutex<HashMap<String, i64>>>,
 }
 
 impl AppState {
@@ -44,9 +51,15 @@ impl AppState {
             upload_chunk_size_bytes: 8 * 1024 * 1024,
             upload_max_size_bytes: 4 * 1024 * 1024 * 1024,
             upload_session_ttl_hours: 24,
+            public_base_url: String::new(),
+            online_window_seconds: 300,
+            heartbeat_interval_seconds: 60,
+            min_heartbeat_interval_seconds: 30,
+            max_heartbeat_interval_seconds: 3600,
             login_limiter: Arc::new(Mutex::new(LoginLimiter::default())),
             rate_limiter: Arc::new(Mutex::new(RateLimiter::default())),
             view_tracker: Arc::new(Mutex::new(ViewTracker::default())),
+            nonce_cache: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 }

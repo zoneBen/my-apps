@@ -29,3 +29,9 @@ session_idle_hours = 12
 chunk_size_bytes = 8388608
 max_size_bytes = 4294967296
 session_ttl_hours = 24
+
+[client]
+online_window_sec = 300                         # device counts as online within this window
+heartbeat_interval_sec = 60                     # suggested heartbeat interval
+min_heartbeat_interval_sec = 30
+max_heartbeat_interval_sec = 3600

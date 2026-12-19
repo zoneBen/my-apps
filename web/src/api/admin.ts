@@ -495,3 +495,254 @@ export async function cancelUpload(uploadId: string): Promise<void> {
 }
 
 export type { ApiResult }
+
+// ---- M3: dashboard, devices, metrics, ads, notices ----
+
+export interface DashboardOverview {
+  products_total: number
+  products_published: number
+  draft_releases: number
+  online_total: number
+  installed_total: number
+  today_new_installs: number
+  today_uninstalls: number
+  today_views: number
+  today_likes_delta: number
+  today_downloads: number
+}
+
+export interface LiveProductItem {
+  product_id: string
+  slug: string
+  name: string
+  status: string
+  online: number
+  installed: number
+  total_installs: number
+  total_uninstalls: number
+}
+
+export interface DashboardLiveData {
+  generated_at: number
+  items: LiveProductItem[]
+}
+
+export interface MetricPoint {
+  bucket_start_ms: number
+  views: number
+  likes_delta: number
+  downloads: number
+  new_installs: number
+  uninstalls: number
+  peak_online: number
+  avg_online: number
+}
+
+export interface ProductMetricsData {
+  product_id: string
+  interval: string
+  from: number
+  to: number
+  items: MetricPoint[]
+}
+
+export interface DeviceItem {
+  id: string
+  product_id: string
+  device_id: string
+  platform: string
+  arch: string
+  os_version: string | null
+  channel_id: string | null
+  current_version: string | null
+  first_seen_at: number
+  installed_at: number
+  last_seen_at: number
+  uninstalled_at: number | null
+  created_at: number
+  updated_at: number
+  online: boolean
+  state: 'online' | 'offline' | 'uninstalled'
+}
+
+export interface DeviceEventItem {
+  id: string
+  product_id: string
+  device_id: string
+  event_type: string
+  from_version: string | null
+  to_version: string | null
+  occurred_at: number
+  created_at: number
+}
+
+export interface SplashAd {
+  id: string
+  name: string
+  product_id: string | null
+  platform: string | null
+  channel_id: string | null
+  min_version: string | null
+  max_version: string | null
+  media_type: 'image' | 'video'
+  media_file_id: string
+  click_url: string | null
+  start_at: number | null
+  end_at: number | null
+  weight: number
+  priority: number
+  enabled: boolean
+  impression_count: number
+  click_count: number
+  created_at: number
+  updated_at: number
+}
+
+export interface AdditionalTargetingPayload {
+  product_id: string | null
+  platform: string | null
+  channel_id: string | null
+  min_version: string | null
+  max_version: string | null
+  start_at: number | null
+  end_at: number | null
+}
+
+export interface AdPayload extends AdditionalTargetingPayload {
+  name: string
+  media_type: 'image' | 'video'
+  media_file_id: string
+  click_url: string | null
+  weight: number
+  priority: number
+  enabled: boolean
+}
+
+export interface NoticeItem {
+  id: string
+  title: string
+  content_md: string
+  severity: 'info' | 'warning' | 'critical'
+  product_id: string | null
+  platform: string | null
+  channel_id: string | null
+  min_version: string | null
+  max_version: string | null
+  start_at: number | null
+  end_at: number | null
+  pinned: boolean
+  requires_ack: boolean
+  enabled: boolean
+  created_at: number
+  updated_at: number
+}
+
+export interface NoticePayload extends AdditionalTargetingPayload {
+  title: string
+  content_md: string
+  severity: 'info' | 'warning' | 'critical'
+  pinned: boolean
+  requires_ack: boolean
+  enabled: boolean
+}
+
+export async function getDashboard(): Promise<DashboardOverview> {
+  const { data } = await apiRequest<DashboardOverview>('/api/v1/admin/dashboard')
+  return data
+}
+
+export async function getDashboardLive(): Promise<DashboardLiveData> {
+  const { data } = await apiRequest<DashboardLiveData>('/api/v1/admin/dashboard/live')
+  return data
+}
+
+export async function getProductMetrics(
+  productId: string,
+  params: { from?: number; to?: number; interval?: 'hour' | 'day' },
+): Promise<ProductMetricsData> {
+  const { data } = await apiRequest<ProductMetricsData>(
+    `/api/v1/admin/products/${productId}/metrics${buildQuery({
+      from: params.from,
+      to: params.to,
+      interval: params.interval,
+    })}`,
+  )
+  return data
+}
+
+export async function listDevices(
+  productId: string,
+  params: {
+    online?: boolean
+    version?: string
+    channel_id?: string
+    q?: string
+    page?: number
+    page_size?: number
+  },
+): Promise<ListResult<DeviceItem>> {
+  const result = await apiRequest<{ items: DeviceItem[] }>(
+    `/api/v1/admin/products/${productId}/devices${buildQuery(params)}`,
+  )
+  return { items: result.data.items, meta: result.meta }
+}
+
+export async function listDeviceEvents(
+  productId: string,
+  params: { page?: number; page_size?: number } = {},
+): Promise<ListResult<DeviceEventItem>> {
+  const result = await apiRequest<{ items: DeviceEventItem[] }>(
+    `/api/v1/admin/products/${productId}/events${buildQuery(params)}`,
+  )
+  return { items: result.data.items, meta: result.meta }
+}
+
+export async function listAds(): Promise<SplashAd[]> {
+  const { data } = await apiRequest<{ items: SplashAd[] }>('/api/v1/admin/splash-ads')
+  return data.items
+}
+
+export async function createAd(payload: AdPayload): Promise<SplashAd> {
+  const { data } = await apiRequest<SplashAd>('/api/v1/admin/splash-ads', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+  return data
+}
+
+export async function updateAd(id: string, payload: AdPayload): Promise<SplashAd> {
+  const { data } = await apiRequest<SplashAd>(`/api/v1/admin/splash-ads/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  })
+  return data
+}
+
+export async function deleteAd(id: string): Promise<void> {
+  await apiRequest(`/api/v1/admin/splash-ads/${id}`, { method: 'DELETE' })
+}
+
+export async function listNotices(): Promise<NoticeItem[]> {
+  const { data } = await apiRequest<{ items: NoticeItem[] }>('/api/v1/admin/notices')
+  return data.items
+}
+
+export async function createNotice(payload: NoticePayload): Promise<NoticeItem> {
+  const { data } = await apiRequest<NoticeItem>('/api/v1/admin/notices', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+  return data
+}
+
+export async function updateNotice(id: string, payload: NoticePayload): Promise<NoticeItem> {
+  const { data } = await apiRequest<NoticeItem>(`/api/v1/admin/notices/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  })
+  return data
+}
+
+export async function deleteNotice(id: string): Promise<void> {
+  await apiRequest(`/api/v1/admin/notices/${id}`, { method: 'DELETE' })
+}

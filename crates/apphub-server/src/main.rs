@@ -11,7 +11,7 @@ use anyhow::{bail, Context, Result};
 use apphub_api::counters::flush_views;
 use apphub_api::{build_router, AppState};
 use apphub_core::crypto::{hash_password, validate_password_policy};
-use apphub_db::models::{NewAdmin, NewAudit};
+use apphub_db::models::{NewAdmin, NewAudit, ProductFilter};
 use apphub_db::{now_ms, repo, ConnectOptions, Database};
 use apphub_storage::LocalStorage;
 use clap::{Parser, Subcommand};
@@ -129,6 +129,11 @@ async fn serve(config_arg: Option<PathBuf>, data_dir_arg: Option<PathBuf>) -> Re
     state.upload_chunk_size_bytes = cfg.upload.chunk_size_bytes;
     state.upload_max_size_bytes = cfg.upload.max_size_bytes;
     state.upload_session_ttl_hours = cfg.upload.session_ttl_hours;
+    state.public_base_url = cfg.server.public_base_url.trim().to_owned();
+    state.online_window_seconds = cfg.client.online_window_sec;
+    state.heartbeat_interval_seconds = cfg.client.heartbeat_interval_sec;
+    state.min_heartbeat_interval_seconds = cfg.client.min_heartbeat_interval_sec;
+    state.max_heartbeat_interval_seconds = cfg.client.max_heartbeat_interval_sec;
 
     let cleanup_state = state.clone();
     tokio::spawn(async move {
@@ -141,6 +146,14 @@ async fn serve(config_arg: Option<PathBuf>, data_dir_arg: Option<PathBuf>) -> Re
     let hot_state = state.clone();
     tokio::spawn(async move {
         run_hot_score_loop(hot_state).await;
+    });
+    let online_state = state.clone();
+    tokio::spawn(async move {
+        run_online_sample_loop(online_state).await;
+    });
+    let rollup_state = state.clone();
+    tokio::spawn(async move {
+        run_metrics_rollup_loop(rollup_state).await;
     });
     let shutdown_state = state.clone();
 
@@ -298,6 +311,55 @@ fn read_password(prompt: &str) -> Result<String> {
         bail!("password must not be empty");
     }
     Ok(password)
+}
+
+async fn run_online_sample_loop(state: AppState) {
+    let mut interval = tokio::time::interval(Duration::from_secs(60));
+    loop {
+        interval.tick().await;
+        if let Err(err) = sample_online_once(&state).await {
+            tracing::warn!(error = %err, "online sampler failed");
+        }
+    }
+}
+
+async fn sample_online_once(state: &AppState) -> Result<()> {
+    let now = now_ms();
+    let cutoff = now - state.online_window_seconds.max(1) * 1000;
+    let bucket = repo::metrics::hour_bucket(now);
+    let mut db = state.db.clone();
+    let filter = ProductFilter {
+        status: Some("published".to_owned()),
+        page: 1,
+        page_size: 100,
+        ..Default::default()
+    };
+    let (products, _) = repo::products::list_admin_products(&mut db, &filter)
+        .await
+        .context("failed to list published products for online sampling")?;
+    for product in products {
+        let online = repo::devices::online_count(&mut db, &product.id, cutoff).await?;
+        repo::metrics::record_online_sample(&mut db, &product.id, bucket, online).await?;
+    }
+    Ok(())
+}
+
+async fn run_metrics_rollup_loop(state: AppState) {
+    let mut interval = tokio::time::interval(Duration::from_secs(900));
+    loop {
+        interval.tick().await;
+        let now = now_ms();
+        let db = state.db.clone();
+        let result = async {
+            let mut tx = db.begin().await?;
+            repo::metrics::rollup_hourly_to_daily(&mut tx, now).await?;
+            tx.commit().await
+        }
+        .await;
+        if let Err(err) = result {
+            tracing::warn!(error = %err, "metrics rollup failed");
+        }
+    }
 }
 
 async fn run_view_flush_loop(state: AppState) {

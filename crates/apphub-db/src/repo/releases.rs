@@ -360,3 +360,28 @@ pub async fn list_published_releases<E: DbAccess + ?Sized>(
     let rows = exec.fetch_all(&sql, &args).await?;
     rows.into_iter().map(map_release).collect()
 }
+
+pub async fn list_published_for_target<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    product_id: &str,
+    channel_id: &str,
+    platform: &str,
+    arch: &str,
+) -> Result<Vec<Release>, DbError> {
+    let sql = format!(
+        "SELECT {RELEASE_COLUMNS} FROM releases WHERE product_id = ? AND channel_id = ? \
+         AND platform = ? AND arch = ? AND status = 'published'"
+    );
+    let rows = exec
+        .fetch_all(
+            &sql,
+            &[
+                DbValue::text(product_id),
+                DbValue::text(channel_id),
+                DbValue::text(platform),
+                DbValue::text(arch),
+            ],
+        )
+        .await?;
+    rows.into_iter().map(map_release).collect()
+}

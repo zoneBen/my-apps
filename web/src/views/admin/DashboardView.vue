@@ -1,14 +1,69 @@
 <script setup lang="ts">
-const tiles = [
-  { label: '实时在线', value: '—', hint: '心跳窗口内设备数（M3 接入）' },
-  { label: '当前安装量', value: '—', hint: '未卸载设备总数（M3 接入）' },
-  { label: '累计安装量', value: '—', hint: '安装事件累计（M3 接入）' },
-  { label: '今日下载', value: '—', hint: '制品下载计数（M2 接入）' },
-]
+import { computed } from 'vue'
+import { RouterLink } from 'vue-router'
+import { useQuery } from '@tanstack/vue-query'
+import { ElButton, ElTable, ElTableColumn, ElTag } from 'element-plus'
+import { getDashboard, getDashboardLive } from '../../api/admin'
+import { getErrorMessage } from '../../api/http'
+import { formatDateTime } from '../../utils/format'
+
+const overviewQuery = useQuery({
+  queryKey: ['admin', 'dashboard'],
+  queryFn: getDashboard,
+  refetchInterval: 15000,
+})
+const liveQuery = useQuery({
+  queryKey: ['admin', 'dashboard', 'live'],
+  queryFn: getDashboardLive,
+  refetchInterval: 10000,
+})
+
+const overview = computed(() => overviewQuery.data.value ?? null)
+const live = computed(() => liveQuery.data.value ?? null)
+const errorText = computed(() =>
+  getErrorMessage(overviewQuery.error.value ?? liveQuery.error.value),
+)
+
+const tiles = computed(() => {
+  const data = overview.value
+  return [
+    {
+      label: '产品',
+      value: data ? `${data.products_published}/${data.products_total}` : '—',
+      hint: '已发布 / 总数',
+    },
+    { label: '实时在线', value: data?.online_total ?? '—', hint: '在线窗口内设备' },
+    { label: '当前安装', value: data?.installed_total ?? '—', hint: '未卸载设备' },
+    { label: '今日新增安装', value: data?.today_new_installs ?? '—', hint: '今日安装事件' },
+    { label: '今日卸载', value: data?.today_uninstalls ?? '—', hint: '今日卸载事件' },
+    { label: '今日浏览', value: data?.today_views ?? '—', hint: '小时指标累计' },
+    { label: '今日点赞净增', value: data?.today_likes_delta ?? '—', hint: '点赞 - 取消' },
+    { label: '今日下载', value: data?.today_downloads ?? '—', hint: '制品下载' },
+    { label: '待发布版本', value: data?.draft_releases ?? '—', hint: '草稿状态发布' },
+  ]
+})
+
+const statusLabels: Record<string, string> = {
+  draft: '草稿',
+  published: '已发布',
+  archived: '已归档',
+}
+const statusTypes: Record<string, 'info' | 'success' | 'warning'> = {
+  draft: 'info',
+  published: 'success',
+  archived: 'warning',
+}
+
+function refresh(): void {
+  void overviewQuery.refetch()
+  void liveQuery.refetch()
+}
 </script>
 
 <template>
   <div class="dashboard">
+    <div v-if="errorText" class="error-text">{{ errorText }}</div>
+
     <div class="dashboard__stats">
       <div v-for="tile in tiles" :key="tile.label" class="dashboard__tile">
         <span class="eyebrow">{{ tile.label }}</span>
@@ -17,13 +72,55 @@ const tiles = [
       </div>
     </div>
 
-    <div class="admin-page">
-      <h2>后台骨架已就绪</h2>
-      <p>
-        产品、通道、发布与分片上传在 M1 实现；公开站互动与搜索在 M2 实现；心跳、升级通道、
-        开屏广告、安全通知与看板在 M3 实现；Open API Key 与 AI 自动上传在 M6 实现。
-      </p>
-    </div>
+    <section class="admin-page">
+      <div class="live-head">
+        <div>
+          <h2>产品实时状态</h2>
+          <p>
+            每 10 秒自动刷新<template v-if="live?.generated_at">
+              · 最近更新 {{ formatDateTime(live.generated_at) }}
+            </template>
+          </p>
+        </div>
+        <ElButton size="small" @click="refresh">立即刷新</ElButton>
+      </div>
+
+      <ElTable :data="live?.items ?? []" size="small" empty-text="暂无产品">
+        <ElTableColumn label="产品" min-width="180">
+          <template #default="{ row }">
+            <strong>{{ row.name }}</strong>
+            <div class="muted" style="font-size: 12px">{{ row.slug }}</div>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="状态" width="90">
+          <template #default="{ row }">
+            <ElTag :type="statusTypes[row.status] ?? 'info'" size="small">
+              {{ statusLabels[row.status] ?? row.status }}
+            </ElTag>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn prop="online" label="实时在线" width="100" />
+        <ElTableColumn prop="installed" label="当前安装" width="100" />
+        <ElTableColumn prop="total_installs" label="累计安装" width="100" />
+        <ElTableColumn prop="total_uninstalls" label="累计卸载" width="100" />
+        <ElTableColumn label="操作" width="170">
+          <template #default="{ row }">
+            <RouterLink
+              :to="{ name: 'admin-product-metrics', params: { id: row.product_id } }"
+              class="table-link"
+            >
+              趋势指标
+            </RouterLink>
+            <RouterLink
+              :to="{ name: 'admin-product-devices', params: { id: row.product_id } }"
+              class="table-link"
+            >
+              设备
+            </RouterLink>
+          </template>
+        </ElTableColumn>
+      </ElTable>
+    </section>
   </div>
 </template>
 
@@ -36,7 +133,7 @@ const tiles = [
 
 .dashboard__stats {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
   gap: var(--space-4);
 }
 
@@ -44,7 +141,7 @@ const tiles = [
   background: #ffffff;
   border: 1px solid #e5e7eb;
   border-radius: 8px;
-  padding: var(--space-5);
+  padding: var(--space-4);
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
@@ -52,11 +149,25 @@ const tiles = [
 
 .dashboard__tile strong {
   font-family: var(--font-mono);
-  font-size: 30px;
+  font-size: 26px;
   line-height: 1.2;
 }
 
 .dashboard__tile .muted {
   font-size: 12px;
+}
+
+.live-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.table-link {
+  color: var(--el-color-primary);
+  font-size: 12px;
+  margin-right: 10px;
 }
 </style>

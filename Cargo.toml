@@ -26,6 +26,7 @@ async-trait = "0.1"
 axum = "0.8"
 base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
+hmac = "0.12"
 http-body-util = "0.1"
 mime_guess = "2"
 rand = "0.8"
@@ -44,6 +45,7 @@ tower-http = { version = "0.6", features = ["trace", "compression-gzip"] }
 tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+twox-hash = "1"
 uuid = { version = "1", features = ["v4", "v7", "serde"] }
 
 [profile.release]

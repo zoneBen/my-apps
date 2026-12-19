@@ -1,5 +1,7 @@
 //! Plain data structures returned by repositories and accepted as inputs.
 
+use serde::Serialize;
+
 #[derive(Debug, Clone)]
 pub struct AdminUser {
     pub id: String,
@@ -391,4 +393,225 @@ pub struct ReleaseSummary {
     pub platform: String,
     pub arch: String,
     pub published_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Device {
+    pub id: String,
+    pub product_id: String,
+    pub device_id: String,
+    pub platform: String,
+    pub arch: String,
+    pub os_version: Option<String>,
+    pub channel_id: Option<String>,
+    pub current_version: Option<String>,
+    pub first_seen_at: i64,
+    pub installed_at: i64,
+    pub last_seen_at: i64,
+    pub uninstalled_at: Option<i64>,
+    pub last_ip_hash: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewDevice {
+    pub id: String,
+    pub product_id: String,
+    pub device_id: String,
+    pub platform: String,
+    pub arch: String,
+    pub os_version: Option<String>,
+    pub channel_id: Option<String>,
+    pub current_version: Option<String>,
+    pub now: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DeviceEvent {
+    pub id: String,
+    pub product_id: String,
+    pub device_id: String,
+    pub event_type: String,
+    pub from_version: Option<String>,
+    pub to_version: Option<String>,
+    pub occurred_at: i64,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewDeviceEvent {
+    pub id: String,
+    pub product_id: String,
+    pub device_id: String,
+    pub event_type: String,
+    pub from_version: Option<String>,
+    pub to_version: Option<String>,
+    pub occurred_at: i64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct DeviceListFilter {
+    pub product_id: String,
+    pub online: Option<bool>,
+    pub version: Option<String>,
+    pub channel_id: Option<String>,
+    pub q: Option<String>,
+    pub page: i64,
+    pub page_size: i64,
+    pub now: i64,
+    pub online_window_ms: i64,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+pub struct ProductLiveStats {
+    pub online: i64,
+    pub installed: i64,
+    pub total_installs: i64,
+    pub total_uninstalls: i64,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+pub struct DashboardOverview {
+    pub products_total: i64,
+    pub products_published: i64,
+    pub draft_releases: i64,
+    pub online_total: i64,
+    pub installed_total: i64,
+    pub today_new_installs: i64,
+    pub today_uninstalls: i64,
+    pub today_views: i64,
+    pub today_likes_delta: i64,
+    pub today_downloads: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct MetricPoint {
+    pub bucket_start_ms: i64,
+    pub views: i64,
+    pub likes_delta: i64,
+    pub downloads: i64,
+    pub new_installs: i64,
+    pub uninstalls: i64,
+    pub peak_online: i64,
+    pub avg_online: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SplashAd {
+    pub id: String,
+    pub name: String,
+    pub product_id: Option<String>,
+    pub platform: Option<String>,
+    pub channel_id: Option<String>,
+    pub min_version: Option<String>,
+    pub max_version: Option<String>,
+    pub media_type: String,
+    pub media_file_id: String,
+    pub click_url: Option<String>,
+    pub start_at: Option<i64>,
+    pub end_at: Option<i64>,
+    pub weight: i64,
+    pub priority: i64,
+    pub enabled: bool,
+    pub impression_count: i64,
+    pub click_count: i64,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewSplashAd {
+    pub id: String,
+    pub name: String,
+    pub product_id: Option<String>,
+    pub platform: Option<String>,
+    pub channel_id: Option<String>,
+    pub min_version: Option<String>,
+    pub max_version: Option<String>,
+    pub media_type: String,
+    pub media_file_id: String,
+    pub click_url: Option<String>,
+    pub start_at: Option<i64>,
+    pub end_at: Option<i64>,
+    pub weight: i64,
+    pub priority: i64,
+    pub enabled: bool,
+    pub now: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct UpdateSplashAdRow {
+    pub name: String,
+    pub product_id: Option<String>,
+    pub platform: Option<String>,
+    pub channel_id: Option<String>,
+    pub min_version: Option<String>,
+    pub max_version: Option<String>,
+    pub media_type: String,
+    pub media_file_id: String,
+    pub click_url: Option<String>,
+    pub start_at: Option<i64>,
+    pub end_at: Option<i64>,
+    pub weight: i64,
+    pub priority: i64,
+    pub enabled: bool,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Notice {
+    pub id: String,
+    pub title: String,
+    pub content_md: String,
+    pub severity: String,
+    pub product_id: Option<String>,
+    pub platform: Option<String>,
+    pub channel_id: Option<String>,
+    pub min_version: Option<String>,
+    pub max_version: Option<String>,
+    pub start_at: Option<i64>,
+    pub end_at: Option<i64>,
+    pub pinned: bool,
+    pub requires_ack: bool,
+    pub enabled: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewNotice {
+    pub id: String,
+    pub title: String,
+    pub content_md: String,
+    pub severity: String,
+    pub product_id: Option<String>,
+    pub platform: Option<String>,
+    pub channel_id: Option<String>,
+    pub min_version: Option<String>,
+    pub max_version: Option<String>,
+    pub start_at: Option<i64>,
+    pub end_at: Option<i64>,
+    pub pinned: bool,
+    pub requires_ack: bool,
+    pub enabled: bool,
+    pub now: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct UpdateNoticeRow {
+    pub title: String,
+    pub content_md: String,
+    pub severity: String,
+    pub product_id: Option<String>,
+    pub platform: Option<String>,
+    pub channel_id: Option<String>,
+    pub min_version: Option<String>,
+    pub max_version: Option<String>,
+    pub start_at: Option<i64>,
+    pub end_at: Option<i64>,
+    pub pinned: bool,
+    pub requires_ack: bool,
+    pub enabled: bool,
+    pub updated_at: i64,
 }

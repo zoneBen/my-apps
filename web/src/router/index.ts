@@ -73,15 +73,27 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '版本与发布' },
       },
       {
+        path: 'products/:id/metrics',
+        name: 'admin-product-metrics',
+        component: () => import('../views/admin/MetricsView.vue'),
+        meta: { title: '趋势指标' },
+      },
+      {
+        path: 'products/:id/devices',
+        name: 'admin-product-devices',
+        component: () => import('../views/admin/DevicesView.vue'),
+        meta: { title: '设备管理' },
+      },
+      {
         path: 'ads',
         name: 'admin-ads',
-        component: () => import('../views/admin/PlaceholderView.vue'),
+        component: () => import('../views/admin/AdsView.vue'),
         meta: { title: '开屏广告' },
       },
       {
         path: 'notices',
         name: 'admin-notices',
-        component: () => import('../views/admin/PlaceholderView.vue'),
+        component: () => import('../views/admin/NoticesView.vue'),
         meta: { title: '安全通知' },
       },
       {

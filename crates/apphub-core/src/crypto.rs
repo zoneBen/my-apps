@@ -4,6 +4,7 @@ use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, Salt
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
+use hmac::{Hmac, Mac};
 use rand::rngs::OsRng;
 use rand::RngCore;
 use sha2::{Digest, Sha256};
@@ -114,6 +115,50 @@ pub fn verify_password(password: &str, password_hash: &str) -> Result<bool, Cryp
     }
 }
 
+type HmacSha256 = Hmac<Sha256>;
+
+/// Hex-encoded HMAC-SHA256 used for optional client request signing.
+pub fn hmac_sha256_hex(secret: &str, message: &[u8]) -> String {
+    let mut mac =
+        HmacSha256::new_from_slice(secret.as_bytes()).expect("HMAC accepts keys of any length");
+    mac.update(message);
+    let bytes = mac.finalize().into_bytes();
+    let mut out = String::with_capacity(64);
+    for byte in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
+/// Constant-time verification of a hex-encoded HMAC-SHA256 signature.
+pub fn verify_hmac_sha256_hex(secret: &str, message: &[u8], provided_hex: &str) -> bool {
+    let Some(provided) = decode_hex(provided_hex.trim()) else {
+        return false;
+    };
+    let Ok(mut mac) = HmacSha256::new_from_slice(secret.as_bytes()) else {
+        return false;
+    };
+    mac.update(message);
+    mac.verify_slice(&provided).is_ok()
+}
+
+fn decode_hex(value: &str) -> Option<Vec<u8>> {
+    if !value.len().is_multiple_of(2) {
+        return None;
+    }
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    let mut index = 0;
+    while index < bytes.len() {
+        let high = (bytes[index] as char).to_digit(16)?;
+        let low = (bytes[index + 1] as char).to_digit(16)?;
+        out.push(((high << 4) | low) as u8);
+        index += 2;
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,6 +188,21 @@ mod tests {
             sha256_hex(b"abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    #[test]
+    fn hmac_sha256_matches_reference_vector_and_verifies() {
+        let expected = "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8";
+        let message = b"The quick brown fox jumps over the lazy dog";
+        assert_eq!(hmac_sha256_hex("key", message), expected);
+        assert!(verify_hmac_sha256_hex("key", message, expected));
+        assert!(verify_hmac_sha256_hex(
+            "key",
+            message,
+            &expected.to_ascii_uppercase()
+        ));
+        assert!(!verify_hmac_sha256_hex("other", message, expected));
+        assert!(!verify_hmac_sha256_hex("key", message, "not-hex"));
     }
 
     #[test]

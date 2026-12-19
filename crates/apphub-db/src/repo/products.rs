@@ -128,6 +128,15 @@ pub async fn get_product_by_slug<E: DbAccess + ?Sized>(
     row.map(map_product).transpose()
 }
 
+pub async fn get_product_by_app_key<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    app_key: &str,
+) -> Result<Option<Product>, DbError> {
+    let sql = format!("SELECT {PRODUCT_COLUMNS} FROM products WHERE app_key = ?");
+    let row = exec.fetch_optional(&sql, &[DbValue::text(app_key)]).await?;
+    row.map(map_product).transpose()
+}
+
 pub async fn update_product<E: DbAccess + ?Sized>(
     exec: &mut E,
     id: &str,

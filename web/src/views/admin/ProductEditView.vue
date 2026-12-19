@@ -242,6 +242,18 @@ async function save(): Promise<void> {
         >
           <ElButton>版本与发布</ElButton>
         </RouterLink>
+        <RouterLink
+          v-if="!isNew"
+          :to="{ name: 'admin-product-metrics', params: { id: productId } }"
+        >
+          <ElButton>趋势指标</ElButton>
+        </RouterLink>
+        <RouterLink
+          v-if="!isNew"
+          :to="{ name: 'admin-product-devices', params: { id: productId } }"
+        >
+          <ElButton>设备</ElButton>
+        </RouterLink>
         <ElButton type="primary" :loading="saving" @click="save">
           {{ isNew ? '创建产品' : '保存修改' }}
         </ElButton>
