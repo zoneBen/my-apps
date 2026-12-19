@@ -1,5 +1,7 @@
 mod config;
 mod logging;
+#[cfg(windows)]
+mod windows_service;
 
 use std::io::{self, Write};
 use std::net::SocketAddr;
@@ -46,6 +48,20 @@ enum Command {
         #[command(subcommand)]
         command: AdminCommand,
     },
+    /// Install AppHub as a Windows service (Windows only)
+    InstallService {
+        /// Optional explicit path to apphub.exe (defaults to the current executable)
+        #[arg(long, value_name = "PATH")]
+        exe_path: Option<PathBuf>,
+    },
+    /// Remove the AppHub Windows service (Windows only)
+    UninstallService {
+        /// Also delete the data directory (config/data/logs)
+        #[arg(long)]
+        purge_data: bool,
+    },
+    /// Internal entrypoint invoked by the Windows Service Control Manager
+    RunService,
 }
 
 #[derive(Debug, Subcommand)]
@@ -62,10 +78,29 @@ enum AdminCommand {
     },
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
     let cli = Cli::parse();
-    match run(cli).await {
+    #[cfg(windows)]
+    if matches!(&cli.command, Some(Command::RunService)) {
+        return match windows_service::run_dispatcher(cli.config.clone(), cli.data_dir.clone()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("error: {err:#}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(err) => {
+            eprintln!("error: failed to start async runtime: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match runtime.block_on(run(cli)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("error: {err:#}");
@@ -82,10 +117,46 @@ async fn run(cli: Cli) -> Result<()> {
         }
         Command::Serve => serve(cli.config, cli.data_dir).await,
         Command::Admin { command } => admin_command(cli.config, cli.data_dir, command).await,
+        Command::InstallService { exe_path } => {
+            #[cfg(windows)]
+            {
+                windows_service::install_service(exe_path, cli.config, cli.data_dir)
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = exe_path;
+                anyhow::bail!("install-service is only supported on Windows")
+            }
+        }
+        Command::UninstallService { purge_data } => {
+            #[cfg(windows)]
+            {
+                windows_service::uninstall_service(cli.data_dir, purge_data)
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = purge_data;
+                anyhow::bail!("uninstall-service is only supported on Windows")
+            }
+        }
+        Command::RunService => {
+            anyhow::bail!("run-service is invoked by the Windows Service Control Manager")
+        }
     }
 }
 
 async fn serve(config_arg: Option<PathBuf>, data_dir_arg: Option<PathBuf>) -> Result<()> {
+    serve_with_shutdown(config_arg, data_dir_arg, shutdown_signal()).await
+}
+
+pub(crate) async fn serve_with_shutdown<F>(
+    config_arg: Option<PathBuf>,
+    data_dir_arg: Option<PathBuf>,
+    shutdown: F,
+) -> Result<()>
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
     let loaded = Config::load(config_arg, data_dir_arg)?;
     let _logging_guard = logging::init(
         &loaded.config.log.level,
@@ -175,7 +246,7 @@ async fn serve(config_arg: Option<PathBuf>, data_dir_arg: Option<PathBuf>) -> Re
     );
 
     axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(shutdown)
         .await
         .context("server error")?;
 
@@ -460,5 +531,47 @@ async fn shutdown_signal() {
     tokio::select! {
         _ = ctrl_c => {},
         _ = terminate => {},
+    }
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::*;
+    use clap::Parser;
+
+    #[test]
+    fn parses_windows_service_subcommands_with_global_args() {
+        let cli = Cli::try_parse_from([
+            "apphub",
+            "install-service",
+            "--exe-path",
+            "C:/apphub.exe",
+            "--config",
+            "C:/cfg.toml",
+            "--data-dir",
+            "C:/data",
+        ])
+        .expect("parse install-service");
+        assert!(matches!(cli.command, Some(Command::InstallService { .. })));
+        assert_eq!(
+            cli.config.as_deref(),
+            Some(std::path::Path::new("C:/cfg.toml"))
+        );
+        assert_eq!(
+            cli.data_dir.as_deref(),
+            Some(std::path::Path::new("C:/data"))
+        );
+
+        let cli = Cli::try_parse_from(["apphub", "run-service", "--config", "x.toml"])
+            .expect("parse run-service");
+        assert!(matches!(cli.command, Some(Command::RunService)));
+        assert_eq!(cli.config.as_deref(), Some(std::path::Path::new("x.toml")));
+
+        let cli = Cli::try_parse_from(["apphub", "uninstall-service", "--purge-data"])
+            .expect("parse uninstall-service");
+        assert!(matches!(
+            cli.command,
+            Some(Command::UninstallService { purge_data: true })
+        ));
     }
 }

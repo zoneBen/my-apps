@@ -235,7 +235,7 @@ web/
 ### 7.1 开发模式
 
 - 前端：`pnpm dev`（Vite 默认 5173），`vite.config.ts` 配置代理：`/api` → `http://127.0.0.1:8080`，`/healthz` 同理。
-- 后端：`cargo run -p apphub-server -- serve --config config/dev.toml`；开发模式下未内嵌前端时，非 `/api` 路径 404，开发者访问 Vite 端口即可。
+- 后端：`cargo run -p apphub -- serve --config config/dev.toml`；开发模式下未内嵌前端时，非 `/api` 路径 404，开发者访问 Vite 端口即可。
 - CORS：开发环境可不启用（通过 Vite 代理同源）；生产环境不开放跨域。
 
 ### 7.2 生产模式（内嵌资源）

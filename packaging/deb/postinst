@@ -1,0 +1,38 @@
+#!/bin/sh
+set -e
+
+APP="apphub"
+ROOT="/opt/apps/${APP}"
+
+case "$1" in
+  configure)
+    if ! getent group "$APP" >/dev/null 2>&1; then
+      addgroup --system "$APP" >/dev/null 2>&1 || groupadd --system "$APP" >/dev/null 2>&1 || true
+    fi
+    if ! getent passwd "$APP" >/dev/null 2>&1; then
+      adduser --system --ingroup "$APP" --home "$ROOT" --no-create-home \
+        --shell /usr/sbin/nologin "$APP" >/dev/null 2>&1 \
+        || useradd --system --gid "$APP" --home-dir "$ROOT" \
+          --shell /usr/sbin/nologin "$APP" >/dev/null 2>&1 || true
+    fi
+
+    install -d -m 0755 "$ROOT" "$ROOT/bin" "$ROOT/config"
+    install -d -m 0750 "$ROOT/data" "$ROOT/data/files" "$ROOT/data/uploads" \
+      "$ROOT/data/uploads/tmp" "$ROOT/data/backups" "$ROOT/logs" "$ROOT/run"
+
+    if [ ! -f "$ROOT/config/config.toml" ] && [ -f "$ROOT/config/config.toml.example" ]; then
+      install -m 0640 "$ROOT/config/config.toml.example" "$ROOT/config/config.toml"
+    fi
+
+    chown -R "$APP:$APP" "$ROOT" || true
+
+    if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+      systemctl daemon-reload >/dev/null 2>&1 || true
+      systemctl enable "${APP}.service" >/dev/null 2>&1 || true
+      systemctl restart "${APP}.service" >/dev/null 2>&1 \
+        || systemctl start "${APP}.service" >/dev/null 2>&1 || true
+    fi
+    ;;
+esac
+
+exit 0

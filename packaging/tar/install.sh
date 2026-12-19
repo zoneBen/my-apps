@@ -35,7 +35,7 @@ if ! id -u "${APP_NAME}" >/dev/null 2>&1; then
 fi
 
 install -d -m 0755 "${BIN_DIR}" "${CONFIG_DIR}"
-install -d -m 0750 "${DATA_DIR}" "${DATA_DIR}/files" "${DATA_DIR}/uploads" "${DATA_DIR}/uploads/tmp" "${LOG_DIR}" "${RUN_DIR}"
+install -d -m 0750 "${DATA_DIR}" "${DATA_DIR}/files" "${DATA_DIR}/uploads" "${DATA_DIR}/uploads/tmp" "${DATA_DIR}/backups" "${LOG_DIR}" "${RUN_DIR}"
 
 if systemctl is-active --quiet "${APP_NAME}.service" 2>/dev/null; then
   systemctl stop "${APP_NAME}.service"

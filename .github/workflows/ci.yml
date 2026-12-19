@@ -112,7 +112,7 @@ jobs:
           name: web-dist
           path: web/dist
       - name: Build release binary
-        run: cargo build --release -p apphub-server
+        run: cargo build --release -p apphub
       - name: Runtime smoke test
         run: |
           set -euo pipefail

@@ -1,0 +1,466 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'SemVer version without v prefix (e.g. 1.2.0)'
+        required: true
+        type: string
+      prerelease:
+        description: 'Mark the GitHub release as a prerelease'
+        required: false
+        default: false
+        type: boolean
+      draft:
+        description: 'Create the GitHub release as a draft'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      package_version: ${{ steps.version.outputs.package_version }}
+      release_tag: ${{ steps.version.outputs.release_tag }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+      draft: ${{ steps.version.outputs.draft }}
+    steps:
+      - name: Resolve version from tag or manual input
+        id: version
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+        run: |
+          set -euo pipefail
+          semver_re='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+          if [ "$EVENT_NAME" = "push" ]; then
+            tag="$REF_NAME"
+            if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "error: tag '$tag' does not match v<semver>" >&2
+              exit 1
+            fi
+            version="${tag#v}"
+            release_tag="$tag"
+            if [[ "$version" == *-* ]]; then prerelease="true"; else prerelease="false"; fi
+            draft="false"
+          else
+            version="$INPUT_VERSION"
+            if [[ ! "$version" =~ $semver_re ]]; then
+              echo "error: invalid version '$version' (expected SemVer without v prefix)" >&2
+              exit 1
+            fi
+            release_tag="v$version"
+            prerelease="$INPUT_PRERELEASE"
+            draft="$INPUT_DRAFT"
+          fi
+          package_version="${version/-/\~}"
+          {
+            echo "version=$version"
+            echo "package_version=$package_version"
+            echo "release_tag=$release_tag"
+            echo "prerelease=$prerelease"
+            echo "draft=$draft"
+          } >> "$GITHUB_OUTPUT"
+          echo "Resolved version=$version tag=$release_tag prerelease=$prerelease draft=$draft"
+
+  verify:
+    name: Verify (fmt, clippy, tests)
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: '.'
+      - name: Format check
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test --workspace
+
+  build-web:
+    name: Build web frontend
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.4.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Install and build frontend
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          retention-days: 1
+          if-no-files-found: error
+
+  package-linux:
+    name: Package Linux (${{ matrix.target }})
+    needs: [prepare, verify, build-web]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            glibc: '2.17'
+            rpm: true
+            tar_arch: x86_64
+          - target: aarch64-unknown-linux-gnu
+            glibc: '2.17'
+            rpm: true
+            tar_arch: aarch64
+          - target: armv7-unknown-linux-gnueabihf
+            glibc: '2.27'
+            rpm: false
+            tar_arch: ''
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      PACKAGE_VERSION: ${{ needs.prepare.outputs.package_version }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: '.'
+          key: ${{ matrix.target }}
+      - name: Download frontend build
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+      - name: Set workspace version
+        run: bash packaging/scripts/set-version.sh "$VERSION"
+      - name: Install zig
+        uses: goto-bus-stop/setup-zig@v2
+        with:
+          version: 0.13.0
+      - name: Install packaging tools
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild,cargo-deb,cargo-generate-rpm
+      - name: Add Rust target
+        run: rustup target add "$TARGET"
+      - name: Build binary (zigbuild)
+        run: cargo zigbuild --release -p apphub --target "${TARGET}.${{ matrix.glibc }}"
+      - name: Ensure expected binary path
+        run: |
+          set -euo pipefail
+          BIN="target/${TARGET}/release/apphub"
+          if [ ! -f "$BIN" ]; then
+            FOUND="$(find target -type f -path '*/release/apphub' | head -n 1 || true)"
+            test -n "$FOUND"
+            mkdir -p "$(dirname "$BIN")"
+            cp "$FOUND" "$BIN"
+          fi
+          mkdir -p dist
+          cp "$BIN" dist/apphub
+      - name: Build deb package
+        run: |
+          set -euo pipefail
+          cd crates/apphub-server
+          cargo deb --no-build --target "$TARGET" --deb-version "$PACKAGE_VERSION"
+          find "$GITHUB_WORKSPACE/target" -type f -name 'apphub_*.deb' -exec cp -v {} "$GITHUB_WORKSPACE/dist/" \;
+      - name: Build rpm package
+        if: matrix.rpm
+        run: |
+          set -euo pipefail
+          cd crates/apphub-server
+          cargo generate-rpm --target "$TARGET"
+          find "$GITHUB_WORKSPACE/target" -type f -name 'apphub-*.rpm' -exec cp -v {} "$GITHUB_WORKSPACE/dist/" \;
+      - name: Build tarball
+        if: matrix.tar_arch != ''
+        run: bash packaging/tar/build.sh "$VERSION" "${{ matrix.tar_arch }}" "target/${TARGET}/release/apphub" dist
+      - name: List packages
+        run: ls -lah dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.target }}
+          path: dist/*
+          retention-days: 7
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows x64 + service smoke
+    needs: [prepare, verify, build-web]
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: '.'
+          key: windows-x64
+      - name: Download frontend build
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+      - name: Set workspace version
+        shell: bash
+        run: bash packaging/scripts/set-version.sh "$VERSION"
+      - name: Build release exe
+        run: cargo build --release -p apphub --target x86_64-pc-windows-msvc
+      - name: Smoke test exe and Windows service
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $exe = (Resolve-Path "target/x86_64-pc-windows-msvc/release/apphub.exe").Path
+          & $exe version
+          if ($LASTEXITCODE -ne 0) { throw "apphub.exe version failed" }
+
+          $root = Join-Path $env:RUNNER_TEMP "apphub-service-smoke"
+          New-Item -ItemType Directory -Force -Path (Join-Path $root "config") | Out-Null
+          $cfgPath = Join-Path $root "config\config.toml"
+          $cfg = (Get-Content packaging/windows/config.example.toml -Raw) -replace "0\.0\.0\.0:8080", "127.0.0.1:18080"
+          Set-Content -Path $cfgPath -Value $cfg -Encoding ascii
+          $dataDir = Join-Path $root "data"
+
+          & $exe install-service --exe-path $exe --config $cfgPath --data-dir $dataDir
+          if ($LASTEXITCODE -ne 0) { throw "install-service failed" }
+          sc.exe start AppHub | Out-Null
+          $healthy = $false
+          for ($i = 0; $i -lt 40; $i++) {
+            try {
+              $resp = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:18080/healthz" -TimeoutSec 2
+              if ($resp.StatusCode -eq 200 -and $resp.Content -match '"status":"ok"') { $healthy = $true; break }
+            } catch { }
+            Start-Sleep -Milliseconds 500
+          }
+          if (-not $healthy) { throw "Windows service did not become healthy" }
+          Write-Host "Windows service smoke passed"
+      - name: Uninstall Windows service (cleanup)
+        if: always()
+        shell: pwsh
+        run: |
+          $exe = "target/x86_64-pc-windows-msvc/release/apphub.exe"
+          if (Test-Path $exe) {
+            sc.exe stop AppHub 2>$null | Out-Null
+            Start-Sleep -Seconds 2
+            & $exe uninstall-service --data-dir (Join-Path $env:RUNNER_TEMP "apphub-service-smoke\data") 2>$null | Out-Null
+          }
+      - name: Build Windows zip
+        if: success()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $exe = "target/x86_64-pc-windows-msvc/release/apphub.exe"
+          $stage = "dist/apphub-$env:VERSION-windows-x86_64"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item $exe "$stage/apphub.exe"
+          Copy-Item packaging/windows/config.example.toml "$stage/config.example.toml"
+          Copy-Item packaging/windows/README.txt "$stage/README.txt"
+          Compress-Archive -Path "$stage/*" -DestinationPath "dist/apphub-$env:VERSION-windows-x86_64.zip" -Force
+          Get-ChildItem dist
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: windows-x64
+          path: dist/*.zip
+          retention-days: 7
+          if-no-files-found: error
+
+  tar-smoke:
+    name: Tarball install/uninstall smoke
+    needs: [prepare, package-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-x86_64-unknown-linux-gnu
+          path: dist
+      - name: Run tarball install/uninstall smoke
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          ls -lah dist
+          docker run --rm --platform linux/amd64 \
+            -v "$PWD/dist:/dist:ro" \
+            -e VERSION="$VERSION" \
+            ubuntu:18.04 sh -c '
+              set -eu
+              mkdir -p /tmp/tar
+              tar -xzf "/dist/apphub-${VERSION}-linux-x86_64.tar.gz" -C /tmp/tar
+              cd "/tmp/tar/apphub-${VERSION}-linux-x86_64"
+              ./install.sh
+              test -x /opt/apps/apphub/bin/apphub
+              test -f /opt/apps/apphub/config/config.toml
+              echo "# keep-me" >> /opt/apps/apphub/config/config.toml
+              ./install.sh
+              grep -q "# keep-me" /opt/apps/apphub/config/config.toml
+              /opt/apps/apphub/bin/apphub version
+              ./uninstall.sh
+              test -f /opt/apps/apphub/config/config.toml
+              test ! -e /etc/systemd/system/apphub.service
+              ./uninstall.sh --purge --yes
+              test ! -e /opt/apps/apphub
+              echo "tarball smoke passed"
+            '
+
+  package-smoke:
+    name: Package smoke (${{ matrix.id }})
+    needs: [prepare, package-linux]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: ubuntu1804-amd64
+            image: ubuntu:18.04
+            platform: linux/amd64
+            pkg: deb
+            arch: amd64
+          - id: ubuntu1804-arm64
+            image: ubuntu:18.04
+            platform: linux/arm64
+            pkg: deb
+            arch: arm64
+          - id: ubuntu1804-armhf
+            image: ubuntu:18.04
+            platform: linux/arm/v7
+            pkg: deb
+            arch: armhf
+          - id: centos7-x86_64
+            image: centos:7
+            platform: linux/amd64
+            pkg: rpm
+            arch: x86_64
+          - id: centos7-aarch64
+            image: arm64v8/centos:7
+            platform: linux/arm64
+            pkg: rpm
+            arch: aarch64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: linux-*
+          merge-multiple: true
+          path: dist
+      - uses: docker/setup-qemu-action@v3
+      - name: Run package install smoke in target container
+        run: |
+          ls -lah dist
+          docker run --rm \
+            --platform "${{ matrix.platform }}" \
+            -v "$PWD/dist:/dist:ro" \
+            -v "$PWD/packaging/scripts:/scripts:ro" \
+            "${{ matrix.image }}" \
+            sh /scripts/package-smoke.sh \
+              "${{ matrix.pkg }}" "${{ matrix.arch }}" \
+              "${{ needs.prepare.outputs.package_version }}" \
+              "${{ needs.prepare.outputs.version }}"
+
+  release:
+    name: Create GitHub Release
+    needs: [prepare, package-linux, build-windows, package-smoke, tar-smoke]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Download Linux packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: linux-*
+          merge-multiple: true
+          path: dist
+      - name: Download Windows package
+        uses: actions/download-artifact@v4
+        with:
+          pattern: windows-*
+          merge-multiple: true
+          path: dist
+      - name: Verify artifacts and generate checksums
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd dist
+          ls -lah
+          test "$(ls -1 *.deb | wc -l)" -eq 3
+          test "$(ls -1 *.rpm | wc -l)" -eq 2
+          test "$(ls -1 *.tar.gz | wc -l)" -eq 2
+          test "$(ls -1 *.zip | wc -l)" -eq 1
+          test -f "apphub-${VERSION}-windows-x86_64.zip"
+          sha256sum *.deb *.rpm *.tar.gz *.zip > SHA256SUMS
+          cat SHA256SUMS
+      - name: Generate release notes
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+        run: |
+          {
+            echo "## AppHub ${RELEASE_TAG}"
+            echo
+            echo "### 制品"
+            echo
+            ls -1 dist | grep -v '^SHA256SUMS$' | sed 's/^/- /'
+            echo
+            echo "### 校验"
+            echo
+            echo '```'
+            cat dist/SHA256SUMS
+            echo '```'
+            echo
+            echo "### 变更"
+            echo
+            git log -n 30 --pretty=format:'- %h %s'
+            echo
+          } > release-notes.md
+          cat release-notes.md
+      - name: Create release (tag)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.release_tag }}
+          DRAFT: ${{ needs.prepare.outputs.draft }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          flags=()
+          if [ "$DRAFT" = "true" ]; then flags+=(--draft); fi
+          if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); fi
+          gh release create "$TAG" dist/* \
+            --target "$GITHUB_SHA" \
+            --title "AppHub $TAG" \
+            --notes-file release-notes.md \
+            "${flags[@]}"

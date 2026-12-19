@@ -172,9 +172,9 @@ WantedBy=multi-user.target
 
 ```bash
 # 以 x86_64 为例
-cargo zigbuild --release -p apphub-server --target x86_64-unknown-linux-gnu.2.17
-cargo zigbuild --release -p apphub-server --target aarch64-unknown-linux-gnu.2.17
-cargo zigbuild --release -p apphub-server --target armv7-unknown-linux-gnueabihf.2.27
+cargo zigbuild --release -p apphub --target x86_64-unknown-linux-gnu.2.17
+cargo zigbuild --release -p apphub --target aarch64-unknown-linux-gnu.2.17
+cargo zigbuild --release -p apphub --target armv7-unknown-linux-gnueabihf.2.27
 ```
 
 - 依赖约束：
@@ -193,9 +193,9 @@ pnpm --dir web build
 
 # 1) Linux 二进制（cargo-zigbuild）
 rustup target add x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu armv7-unknown-linux-gnueabihf
-cargo zigbuild --release -p apphub-server --target x86_64-unknown-linux-gnu.2.17
-cargo zigbuild --release -p apphub-server --target aarch64-unknown-linux-gnu.2.17
-cargo zigbuild --release -p apphub-server --target armv7-unknown-linux-gnueabihf.2.27
+cargo zigbuild --release -p apphub --target x86_64-unknown-linux-gnu.2.17
+cargo zigbuild --release -p apphub --target aarch64-unknown-linux-gnu.2.17
+cargo zigbuild --release -p apphub --target armv7-unknown-linux-gnueabihf.2.27
 
 # 2) deb（每个目标分别打包；--no-build 复用上一步产物）
 # cargo-deb 依据目标三元组映射 Debian 架构：x86_64→amd64、aarch64→arm64、armv7→armhf
@@ -209,7 +209,7 @@ cargo generate-rpm --target x86_64-unknown-linux-gnu --output target/dist
 # 4) tar.gz：packaging/tar 下脚本复制对应二进制、示例配置、systemd 单元与安装/卸载脚本后打包
 
 # 5) Windows
-cargo build --release -p apphub-server --target x86_64-pc-windows-msvc
+cargo build --release -p apphub --target x86_64-pc-windows-msvc
 # 生成 zip：apphub.exe + config.example.toml + README.txt
 ```
 

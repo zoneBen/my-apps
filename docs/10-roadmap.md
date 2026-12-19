@@ -27,7 +27,7 @@ flowchart LR
 - 健康检查 `/healthz`、`/readyz`。
 
 **验收**
-- `cargo run -p apphub-server -- serve` 启动成功，`/healthz`、`/readyz` 返回 200；
+- `cargo run -p apphub -- serve` 启动成功，`/healthz`、`/readyz` 返回 200；
 - SQLite 与 PostgreSQL 测试均能在 CI 通过；
 - 前端空壳构建产物可被二进制内嵌并通过 `/` 访问；
 - `cargo fmt --check`、`clippy -D warnings` 通过。

@@ -1,0 +1,26 @@
+#!/bin/sh
+set -e
+
+APP="apphub"
+ROOT="/opt/apps/${APP}"
+
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl daemon-reload >/dev/null 2>&1 || true
+fi
+
+case "$1" in
+  purge)
+    rm -rf "$ROOT"
+    if getent passwd "$APP" >/dev/null 2>&1; then
+      userdel "$APP" >/dev/null 2>&1 || true
+    fi
+    if getent group "$APP" >/dev/null 2>&1; then
+      groupdel "$APP" >/dev/null 2>&1 || true
+    fi
+    ;;
+  remove)
+    # Configuration, data and logs under /opt/apps/apphub are intentionally preserved.
+    ;;
+esac
+
+exit 0

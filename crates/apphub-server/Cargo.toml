@@ -1,5 +1,5 @@
 [package]
-name = "apphub-server"
+name = "apphub"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -31,3 +31,38 @@ tracing.workspace = true
 tracing-appender.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-service = "0.8"
+
+[package.metadata.deb]
+maintainer = "mrcong <zh-lei@foxmail.com>"
+copyright = "2026, mrcong"
+extended-description = """AppHub is a self-hosted asset management platform for firmware, images, mobile apps, PC and CLI software: public showcase, version channels, chunked uploads, client heartbeat/upgrade protocol and an embedded admin console."""
+section = "admin"
+priority = "optional"
+depends = "libc6"
+assets = [
+    ["target/release/apphub", "opt/apps/apphub/bin/apphub", "755"],
+    ["../../packaging/config/config.toml.example", "opt/apps/apphub/config/config.toml.example", "644"],
+    ["../../packaging/systemd/apphub.service", "lib/systemd/system/apphub.service", "644"],
+]
+maintainer-scripts = "../../packaging/deb"
+
+[package.metadata.generate-rpm]
+summary = "AppHub asset management service"
+license = "MIT"
+group = "Applications/System"
+release = "1"
+assets = [
+    { source = "target/release/apphub", dest = "/opt/apps/apphub/bin/apphub", mode = "755" },
+    { source = "../../packaging/config/config.toml.example", dest = "/opt/apps/apphub/config/config.toml.example", mode = "644" },
+    { source = "../../packaging/systemd/apphub.service", dest = "/usr/lib/systemd/system/apphub.service", mode = "644" },
+]
+pre_install_script = "../../packaging/rpm/preinstall.sh"
+post_install_script = "../../packaging/rpm/postinstall.sh"
+pre_uninstall_script = "../../packaging/rpm/preuninstall.sh"
+post_uninstall_script = "../../packaging/rpm/postuninstall.sh"
+
+[package.metadata.generate-rpm.requires]
+glibc = "*"

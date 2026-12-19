@@ -58,7 +58,7 @@ concurrency:
 - 确保两套迁移脚本均通过（`sqlx migrate` 在测试初始化中执行）
 
 **`build-smoke`**（needs: frontend, backend；ubuntu-latest）
-- 下载 `web-dist` 放入 `web/dist`，`cargo build --release -p apphub-server`
+- 下载 `web-dist` 放入 `web/dist`，`cargo build --release -p apphub`
 - 以临时目录启动 `apphub serve`，轮询 `/healthz`、`/readyz`，执行 `apphub version`，关闭进程
 - 检查二进制动态依赖（`ldd`）不包含 `libssl`、`libsqlite3`
 - 确认内嵌 SPA 可访问（`GET /` 返回 `index.html`，`GET /api/v1/public/home` 返回 JSON）
@@ -129,7 +129,7 @@ flowchart TB
 
 Linux 打包要点：
 - 安装 `zig`、`cargo-zigbuild`、`cargo-deb`、`cargo-generate-rpm`（固定版本，可用 `cargo-binstall` 或 `cargo install --locked`，缓存 `~/.cargo/bin`）。
-- 下载 `web-dist` artifact 到 `web/dist` 后再执行 `cargo zigbuild --release -p apphub-server --target <triple>.<glibc>`。
+- 下载 `web-dist` artifact 到 `web/dist` 后再执行 `cargo zigbuild --release -p apphub --target <triple>.<glibc>`。
 - `cargo-deb`：`--no-build --target <triple> --output target/dist`，通过 `--` 参数或元数据映射 Debian 架构（`amd64`/`arm64`/`armhf`）；版本使用 `package_version`（`~` 规则）。
 - `cargo-generate-rpm`：`--target <triple> --output target/dist`，Release 固定 `1`；rpm 架构自动为 `x86_64`/`aarch64`；预发布版本号在 metadata 中按 `~` 转换。
 - tar.gz：由 `packaging/tar/build.sh` 组装目录、`install.sh`、`uninstall.sh`、示例配置、systemd 单元、README，产出 `apphub-<version>-linux-<arch>.tar.gz`。
@@ -137,7 +137,7 @@ Linux 打包要点：
 
 Windows 打包要点：
 - 安装 Node/pnpm、Rust target `x86_64-pc-windows-msvc`；先构建前端并放入 `web/dist`。
-- `cargo build --release -p apphub-server --target x86_64-pc-windows-msvc`；将 `apphub.exe`、`packaging/windows/config.example.toml`、`README.txt` 打入 `apphub-<version>-windows-x86_64.zip`。
+- `cargo build --release -p apphub --target x86_64-pc-windows-msvc`；将 `apphub.exe`、`packaging/windows/config.example.toml`、`README.txt` 打入 `apphub-<version>-windows-x86_64.zip`。
 
 ### 3.5 打包冒烟测试（`package-smoke`）
 
