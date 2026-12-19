@@ -85,6 +85,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '设备管理' },
       },
       {
+        path: 'categories',
+        name: 'admin-categories',
+        component: () => import('../views/admin/CategoriesView.vue'),
+        meta: { title: '产品分类' },
+      },
+      {
         path: 'ads',
         name: 'admin-ads',
         component: () => import('../views/admin/AdsView.vue'),

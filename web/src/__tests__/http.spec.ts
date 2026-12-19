@@ -104,6 +104,13 @@ describe('apiRequest', () => {
     }
   })
 
+  it('treats 204 No Content responses as successful empty results', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })))
+    const result = await apiRequest<void>('/api/v1/admin/categories/1', { method: 'DELETE' })
+    expect(result.data).toBeUndefined()
+    expect(result.meta).toEqual({})
+  })
+
   it('handles non-JSON error responses and getErrorMessage for unknown values', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('not json', { status: 500 })))
     await expect(apiRequest('/api/v1/public/home')).rejects.toMatchObject({

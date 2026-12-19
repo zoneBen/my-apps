@@ -15,6 +15,7 @@ import {
 import {
   Bell,
   Box,
+  CollectionTag,
   DataBoard,
   Document,
   Key,
@@ -65,6 +66,10 @@ async function handleLogout(): Promise<void> {
         <el-menu-item index="/admin/products" title="产品管理">
           <ElIcon><Box /></ElIcon>
           <span>产品管理</span>
+        </el-menu-item>
+        <el-menu-item index="/admin/categories" title="产品分类">
+          <ElIcon><CollectionTag /></ElIcon>
+          <span>产品分类</span>
         </el-menu-item>
         <el-menu-item index="/admin/ads" title="开屏广告">
           <ElIcon><Picture /></ElIcon>

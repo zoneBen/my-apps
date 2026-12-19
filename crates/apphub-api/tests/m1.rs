@@ -1110,3 +1110,163 @@ async fn product_update_media_and_featured_endpoints() {
     .await;
     assert_eq!(body_json(response).await["data"]["status"], "archived");
 }
+
+#[tokio::test]
+async fn category_management_validation_update_delete_and_product_unlink_flow() {
+    let TestApp { app, _dir } = test_app().await;
+    let auth = login(&app, ADMIN_USER, ADMIN_PASSWORD).await;
+
+    // Invalid slug / blank name are rejected.
+    for payload in [
+        json!({ "slug": "Bad Slug", "name": "坏分类" }),
+        json!({ "slug": "tools", "name": "   " }),
+    ] {
+        let response = send_json(
+            &app,
+            Method::POST,
+            "/api/v1/admin/categories",
+            Some(&auth.cookie),
+            Some(&auth.csrf),
+            Some(payload),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    // Create category.
+    let response = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/admin/categories",
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({ "slug": "tools", "name": "工具链", "sort_order": 5 })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let created = body_json(response).await;
+    let category_id = created["data"]["id"]
+        .as_str()
+        .expect("category id")
+        .to_owned();
+    assert_eq!(created["data"]["name"], "工具链");
+    assert_eq!(created["data"]["sort_order"], 5);
+
+    // List returns the category.
+    let response = send_json(
+        &app,
+        Method::GET,
+        "/api/v1/admin/categories",
+        Some(&auth.cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let listed = body_json(response).await;
+    assert_eq!(listed["data"]["items"][0]["id"], category_id);
+    assert_eq!(listed["data"]["items"][0]["slug"], "tools");
+
+    // Update category fields.
+    let response = send_json(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/admin/categories/{category_id}"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({ "slug": "dev-tools", "name": "开发工具", "sort_order": 1 })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let updated = body_json(response).await;
+    assert_eq!(updated["data"]["name"], "开发工具");
+    assert_eq!(updated["data"]["slug"], "dev-tools");
+    assert_eq!(updated["data"]["sort_order"], 1);
+
+    // Updating a missing category returns 404.
+    let response = send_json(
+        &app,
+        Method::PUT,
+        "/api/v1/admin/categories/missing",
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({ "slug": "missing", "name": "不存在" })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    // Product references the category, then deletion clears the reference.
+    let response = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/admin/products",
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({
+            "slug": "category-demo",
+            "name": "分类演示产品",
+            "type": "firmware",
+            "summary": "分类关联测试",
+            "description_md": "分类关联测试",
+            "category_id": category_id.clone(),
+            "tags": [],
+            "featured": false
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let product = body_json(response).await;
+    let product_id = product["data"]["id"]
+        .as_str()
+        .expect("product id")
+        .to_owned();
+    assert_eq!(product["data"]["category_id"], category_id);
+
+    let response = send_json(
+        &app,
+        Method::DELETE,
+        &format!("/api/v1/admin/categories/{category_id}"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+    let response = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/v1/admin/products/{product_id}"),
+        Some(&auth.cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let after = body_json(response).await;
+    assert!(after["data"]["category_id"].is_null());
+
+    let response = send_json(
+        &app,
+        Method::GET,
+        "/api/v1/admin/categories",
+        Some(&auth.cookie),
+        None,
+        None,
+    )
+    .await;
+    let listed = body_json(response).await;
+    assert_eq!(listed["data"]["items"].as_array().map(Vec::len), Some(0));
+
+    // Deleting again returns 404.
+    let response = send_json(
+        &app,
+        Method::DELETE,
+        &format!("/api/v1/admin/categories/{category_id}"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}

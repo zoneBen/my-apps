@@ -287,12 +287,31 @@ async function save(): Promise<void> {
                   <ElOption label="CLI 程序" value="cli" />
                 </ElSelect>
               </ElFormItem>
-              <ElFormItem label="分类">
-                <ElSelect v-model="form.category_id" clearable placeholder="未分类" style="width: 100%">
+              <ElFormItem>
+                <template #label>
+                  <div class="field-label">
+                    <span>分类</span>
+                    <RouterLink
+                      :to="{ name: 'admin-categories' }"
+                      target="_blank"
+                      class="field-link"
+                    >
+                      管理分类 ↗
+                    </RouterLink>
+                  </div>
+                </template>
+                <ElSelect
+                  v-model="form.category_id"
+                  clearable
+                  filterable
+                  placeholder="未分类"
+                  no-data-text="暂无分类，请先创建分类"
+                  style="width: 100%"
+                >
                   <ElOption
                     v-for="category in categories"
                     :key="category.id"
-                    :label="category.name"
+                    :label="`${category.name}（${category.slug}）`"
                     :value="category.id"
                   />
                 </ElSelect>
@@ -377,6 +396,25 @@ async function save(): Promise<void> {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+}
+
+.field-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.field-link {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--color-accent);
+  transition: color var(--duration-fast) var(--ease-out);
+}
+
+.field-link:hover {
+  color: #a5f3fc;
 }
 
 .edit-header {

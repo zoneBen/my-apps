@@ -92,14 +92,17 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     throw new ApiError(0, 'NETWORK_ERROR', `无法连接到服务器：${message}`)
   }
 
+  const noContent = response.status === 204 || response.status === 205
   let payload: ApiEnvelope<T> | null = null
-  try {
-    payload = (await response.json()) as ApiEnvelope<T>
-  } catch {
-    payload = null
+  if (!noContent) {
+    try {
+      payload = (await response.json()) as ApiEnvelope<T>
+    } catch {
+      payload = null
+    }
   }
 
-  if (!response.ok || !payload?.success) {
+  if (!response.ok || (!noContent && !payload?.success)) {
     const error = payload?.error
     throw new ApiError(
       response.status,
@@ -111,8 +114,8 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   }
 
   return {
-    data: payload.data as T,
-    meta: payload.meta ?? {},
+    data: (noContent ? undefined : payload?.data) as T,
+    meta: payload?.meta ?? {},
   }
 }
 

@@ -259,3 +259,55 @@ test('AI key uploads a draft, human publishes it, and the client sees the upgrad
   expect(clientDownload.ok()).toBeTruthy()
   expect((await clientDownload.body()).equals(artifactBytes)).toBe(true)
 })
+
+test('admin creates, edits and deletes product categories; product form and public filter pick them up', async ({
+  page,
+}) => {
+  await loginAdmin(page)
+
+  // Create a category from the management page.
+  await page.goto('/admin/categories')
+  await page.getByRole('button', { name: '新建分类' }).click()
+  const createDialog = page.locator('.el-dialog', { hasText: '新建分类' })
+  await createDialog.waitFor()
+  await createDialog.locator('input[placeholder="如：工具链"]').fill('工具链')
+  await createDialog.locator('input[placeholder="如：tools"]').fill('tools')
+  await createDialog.getByRole('button', { name: '创建', exact: true }).click()
+  await expect(createDialog).toBeHidden()
+
+  const row = page.locator('.el-table__row', { hasText: '工具链' }).first()
+  await expect(row).toContainText('tools')
+
+  // Edit name and slug.
+  await row.getByRole('button', { name: '编辑', exact: true }).click()
+  const editDialog = page.locator('.el-dialog', { hasText: '编辑分类' })
+  await editDialog.waitFor()
+  await editDialog.locator('input[placeholder="如：工具链"]').fill('开发工具')
+  await editDialog.locator('input[placeholder="如：tools"]').fill('dev-tools')
+  await editDialog.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(editDialog).toBeHidden()
+
+  const updatedRow = page.locator('.el-table__row', { hasText: '开发工具' }).first()
+  await expect(updatedRow).toContainText('dev-tools')
+
+  // Product editor category selector lists the new category.
+  await page.goto('/admin/products/new')
+  const categorySelect = page.locator('.el-select').filter({ hasText: '未分类' }).first()
+  await categorySelect.click()
+  await expect(page.getByRole('option', { name: /开发工具/ })).toBeVisible()
+  await page.keyboard.press('Escape')
+
+  // Public catalog filter exposes the category option.
+  await page.goto('/products')
+  await expect(
+    page.locator('select[aria-label="按分类筛选"] option', { hasText: '开发工具' }),
+  ).toHaveCount(1)
+
+  // Delete the category and confirm it disappears from the admin table.
+  await page.goto('/admin/categories')
+  const deleteRow = page.locator('.el-table__row', { hasText: '开发工具' }).first()
+  await deleteRow.waitFor()
+  await deleteRow.getByRole('button', { name: '删除', exact: true }).click()
+  await confirmMessageBox(page)
+  await expect(page.locator('.el-table')).not.toContainText('开发工具')
+})
