@@ -25,3 +25,6 @@ Thumbs.db
 
 # Local design draft (not tracked)
 /初步设计.txt
+web/test-results/
+web/playwright-report/
+web/blob-report/

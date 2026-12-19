@@ -51,6 +51,7 @@ maintainer-scripts = "../../packaging/deb"
 
 [package.metadata.generate-rpm]
 summary = "AppHub asset management service"
+payload_compress_type = "gzip"
 license = "MIT"
 group = "Applications/System"
 release = "1"

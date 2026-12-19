@@ -24,9 +24,10 @@
 ## 2. 自动化测试现状
 
 - 后端：`cargo test --workspace` 覆盖领域规则（SemVer、密码/HMAC、费率计算）、仓库（SQLite 双库兼容封装、备份恢复、迁移前备份）、API 集成（认证/CSRF/Origin、分片上传与魔数校验、产品/通道/发布、公开互动、客户端协议、广告通知、看板指标）。
-- 前端：`pnpm test --run` 使用 Vitest 覆盖 `http` 请求封装（信封解包、CSRF、错误映射、网络错误）、访客标识（生成/复用/纠错）、日期工具与格式化函数。
+- 前端：`pnpm test --run` 使用 Vitest 覆盖 `http` 请求封装（信封解包、CSRF、错误映射、网络错误）、访客标识（生成/复用/纠错）、日期工具与格式化函数；`pnpm test:coverage` 对关键模块（`api/http.ts`、`stores/visitor.ts`、`utils/*`）启用 80% 阈值（当前行覆盖率 93.95%、分支 90.69%）。
 - CI：`.github/workflows/ci.yml` 运行前端 lint/typecheck/test/build、后端 fmt/clippy/test、PostgreSQL 迁移测试、内嵌 SPA 构建运行冒烟。
-- 待补齐（后续迭代）：`cargo llvm-cov` / Vitest 覆盖率门槛统计、Playwright 浏览器 E2E（公开站与管理后台关键路径）、AI Key 上传流程 E2E（依赖 M6）。
+- 浏览器 E2E：`web/e2e/app.spec.ts`（Playwright）覆盖公开站浏览/搜索/点赞/下载、管理员 UI 创建产品→上传封面→建发布→上传制品→发布、AI Key 创建→Open API 上传草稿→人工发布→客户端升级可见；CI `e2e` 任务在 Chromium 上执行。
+- 待补齐（后续迭代）：后端 `cargo llvm-cov` 覆盖率基线统计与按模块阈值校准（当前以后端单元/集成测试 + 前端关键模块 80% 门槛 + E2E 为主）。
 
 ## 3. 备份与恢复
 
@@ -72,7 +73,8 @@ apphub backup --config /opt/apps/apphub/config/config.toml \
 - [ ] `cargo fmt --all -- --check`
 - [ ] `cargo clippy --workspace --all-targets -- -D warnings`
 - [ ] `cargo test --workspace`
-- [ ] `pnpm --dir web lint && pnpm --dir web typecheck && pnpm --dir web test --run && pnpm --dir web build`
+- [ ] `pnpm --dir web lint && pnpm --dir web typecheck && pnpm --dir web test:coverage && pnpm --dir web build`
+- [ ] `cargo build -p apphub && pnpm --dir web e2e`（或 CI `e2e` 任务）
 - [ ] `.github/workflows/ci.yml` 在目标分支通过
 - [ ] 发布前完成 SQLite/文件备份；确认配置中 `cookie_secure` 与 `public_base_url` 正确
 - [ ] 生产部署置于 HTTPS 反向代理之后，确认响应头（CSP、nosniff、X-Frame-Options）生效

@@ -1,0 +1,261 @@
+import { readFileSync } from 'node:fs'
+import { expect, test, type Page } from '@playwright/test'
+
+const ADMIN_USER = 'admin'
+const ADMIN_PASSWORD = 'Admin12345678'
+
+const PNG_BYTES = Buffer.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+  0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+  0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+  0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+  0x42, 0x60, 0x82,
+])
+
+async function loginAdmin(page: Page): Promise<void> {
+  await page.goto('/admin')
+  await page.waitForURL(/\/admin\/login/)
+  await page.locator('input[placeholder="admin"]').fill(ADMIN_USER)
+  await page.locator('input[placeholder="请输入密码"]').fill(ADMIN_PASSWORD)
+  await page.getByRole('button', { name: '登录' }).click()
+  await page.waitForURL((url) => url.pathname === '/admin/dashboard')
+}
+
+async function confirmMessageBox(page: Page): Promise<void> {
+  const confirm = page.locator('.el-message-box__btns .el-button--primary')
+  await confirm.waitFor()
+  await confirm.click()
+}
+
+async function uploadViaFileChooser(
+  page: Page,
+  buttonName: string,
+  file: { name: string; mimeType: string; buffer: Buffer },
+): Promise<void> {
+  const chooserPromise = page.waitForEvent('filechooser')
+  await page.getByRole('button', { name: buttonName }).click()
+  const chooser = await chooserPromise
+  await chooser.setFiles(file)
+  await page.getByText(`已上传：${file.name}`).first().waitFor()
+}
+
+test('visitor can browse, search, like and download a published product; admin creates it via UI', async ({
+  page,
+}) => {
+  const productName = 'E2E 演示固件'
+  const productSlug = 'e2e-fw'
+  const artifactName = 'e2e-artifact.bin'
+  const artifactBytes = Buffer.from('e2e-artifact-payload')
+
+  await loginAdmin(page)
+
+  // Create a product draft via admin UI.
+  await page.goto('/admin/products')
+  await page.getByRole('button', { name: '新建产品' }).click()
+  await page.waitForURL(/\/admin\/products\/new$/)
+  await page.locator('input[placeholder="如 演示固件"]').fill(productName)
+  await page.locator('input[placeholder="小写字母、数字、连字符，如 fw-demo"]').fill(productSlug)
+  await page.locator('textarea[placeholder="支持 Markdown 语法"]').fill('# 简介\n\nE2E 测试产品')
+  await page.locator('input[placeholder="用逗号分隔，如 Linux, 工具"]').fill('e2e, firmware')
+  await uploadViaFileChooser(page, '上传封面', {
+    name: 'cover.png',
+    mimeType: 'image/png',
+    buffer: PNG_BYTES,
+  })
+  await page.getByRole('button', { name: '创建产品' }).first().click()
+  await page.waitForURL(/\/admin\/products\/[^/]+\/edit$/)
+
+  // Create a release draft, upload an artifact, publish the release.
+  await page.goto('/admin/products')
+  const productRow = page.locator('.el-table__row', { hasText: productName }).first()
+  await productRow.waitFor()
+  await productRow.getByRole('button', { name: '编辑', exact: true }).click()
+  await page.waitForURL(/\/admin\/products\/[^/]+\/edit$/)
+  await page.getByRole('button', { name: '版本与发布' }).click()
+  await page.waitForURL(/\/admin\/products\/[^/]+\/releases$/)
+
+  await page.getByRole('button', { name: '新建发布草稿' }).click()
+  const dialog = page.locator('.el-dialog', { hasText: '新建发布草稿' })
+  await dialog.waitFor()
+  await dialog.locator('.el-select').first().click()
+  await page.getByRole('option', { name: /稳定版/ }).click()
+  await dialog.locator('input[placeholder="如 1.2.0 或 1.2.0-beta.1"]').fill('1.0.0')
+  await dialog.locator('input[placeholder*="firmware"]').fill('firmware')
+  await dialog.locator('input[placeholder*="x86_64"]').fill('arm64')
+  await dialog.locator('input[placeholder="版本标题"]').fill('1.0.0 正式版')
+  await dialog.getByRole('button', { name: '创建草稿' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page.locator('.releases-grid')).toContainText('v1.0.0')
+
+  await uploadViaFileChooser(page, '上传并添加制品', {
+    name: artifactName,
+    mimeType: 'application/octet-stream',
+    buffer: artifactBytes,
+  })
+  await expect(page.locator('.el-table').filter({ hasText: '文件名' })).toContainText(artifactName)
+
+  await page.getByRole('button', { name: '发布版本' }).click()
+  await confirmMessageBox(page)
+  await expect(page.locator('.detail-head')).toContainText('已发布')
+
+  // Publish (list) the product itself.
+  await page.goto('/admin/products')
+  const rowAfterRelease = page.locator('.el-table__row', { hasText: productName }).first()
+  await rowAfterRelease.waitFor()
+  await rowAfterRelease.getByRole('button', { name: '发布', exact: true }).click()
+  await expect(rowAfterRelease).toContainText('已发布')
+
+  // Public home shows the latest product.
+  await page.goto('/')
+  await expect(page.getByText(productName).first()).toBeVisible()
+
+  // Public list search finds the product and navigates to detail.
+  await page.goto('/products')
+  const searchInput = page.locator('input[placeholder="搜索产品名称或简介…"]')
+  await searchInput.fill('E2E')
+  await expect(page.locator('.product-card', { hasText: productName })).toBeVisible()
+  await page.locator('.product-card', { hasText: productName }).click()
+  await page.waitForURL(new RegExp(`/products/${productSlug}$`))
+  await expect(page.locator('h1')).toHaveText(productName)
+
+  // Anonymous like toggles and increments.
+  const likeButton = page.locator('.like-button')
+  await expect(likeButton).toContainText('点赞')
+  await likeButton.click()
+  await expect(likeButton).toContainText('已赞')
+  await expect(likeButton).toContainText('1')
+
+  // Download artifact and verify bytes.
+  const downloadLink = page.getByRole('link', { name: '下载' })
+  await expect(downloadLink).toBeVisible()
+  const [download] = await Promise.all([page.waitForEvent('download'), downloadLink.click()])
+  expect(download.suggestedFilename()).toBe(artifactName)
+  const downloadPath = await download.path()
+  expect(downloadPath).toBeTruthy()
+  expect(readFileSync(downloadPath as string).equals(artifactBytes)).toBe(true)
+})
+
+test('AI key uploads a draft, human publishes it, and the client sees the upgrade', async ({
+  page,
+  request,
+}) => {
+  const artifactBytes = Buffer.from('ai-e2e-firmware-payload-1.0.0')
+  const slug = 'ai-e2e-fw'
+
+  await loginAdmin(page)
+
+  // Create an "AI upload (draft only)" key in the admin UI and read the one-time token.
+  await page.goto('/admin/api-keys')
+  await page.getByRole('button', { name: '创建密钥' }).click()
+  const createDialog = page.locator('.el-dialog', { hasText: '创建 API Key' })
+  await createDialog.waitFor()
+  await createDialog.locator('input[placeholder="如：AI 助手 - 固件上传"]').fill('E2E AI 助手')
+  await createDialog.getByRole('button', { name: '创建', exact: true }).click()
+  const tokenDialog = page.locator('.el-dialog', { hasText: '请立即保存 API Key' })
+  await tokenDialog.waitFor()
+  const token = await tokenDialog.locator('.token-input input').inputValue()
+  expect(token.startsWith('ahk_')).toBeTruthy()
+  expect(token.length).toBe(47)
+  await tokenDialog.getByRole('button', { name: '我已保存' }).click()
+  await expect(page.locator('.el-table')).toContainText('E2E AI 助手')
+  await expect(page.locator('.el-table')).toContainText(token.slice(0, 12))
+
+  const bearer = { authorization: `Bearer ${token}` }
+
+  // AI creates a product draft via Open API.
+  const productResp = await request.post('/api/v1/open/products', {
+    headers: bearer,
+    data: { slug, name: 'AI E2E 固件', type: 'firmware', summary: 'AI 助手创建' },
+  })
+  expect(productResp.ok()).toBeTruthy()
+  const product = (await productResp.json()).data
+  const productId = product.id as string
+  expect(product.status).toBe('draft')
+
+  // One-shot multipart upload.
+  const uploadResp = await request.post('/api/v1/open/uploads', {
+    headers: bearer,
+    multipart: {
+      purpose: 'artifact',
+      file: {
+        name: 'ai-e2e.bin',
+        mimeType: 'application/octet-stream',
+        buffer: artifactBytes,
+      },
+    },
+  })
+  expect(uploadResp.ok()).toBeTruthy()
+  const uploaded = (await uploadResp.json()).data
+  const fileId = uploaded.file_id as string
+  expect(uploaded.file.visibility).toBe('private')
+
+  // AI creates a release draft (idempotency key makes retries safe).
+  const releaseResp = await request.post(`/api/v1/open/products/${productId}/releases`, {
+    headers: { ...bearer, 'idempotency-key': 'e2e-ai-release-1' },
+    data: {
+      channel: 'stable',
+      version: '1.0.0',
+      platform: 'firmware',
+      arch: 'arm64',
+      title: 'AI 1.0.0',
+      artifacts: [{ file_id: fileId, name: 'ai-e2e.bin', kind: 'firmware' }],
+    },
+  })
+  expect(releaseResp.ok()).toBeTruthy()
+  const release = (await releaseResp.json()).data
+  const releaseId = release.id as string
+  expect(release.status).toBe('draft')
+
+  // Draft-only key cannot publish.
+  const forbiddenPublish = await request.post(`/api/v1/open/releases/${releaseId}/publish`, {
+    headers: bearer,
+  })
+  expect(forbiddenPublish.status()).toBe(403)
+
+  // Artifact is still private before human approval.
+  const privateDownload = await request.get(`/api/v1/public/files/${fileId}`)
+  expect(privateDownload.status()).toBe(404)
+
+  // Human administrator publishes release and product through the admin session.
+  const meResp = await page.request.get('/api/v1/admin/auth/me')
+  expect(meResp.ok()).toBeTruthy()
+  const csrf = (await meResp.json()).data.csrf_token as string
+  const publishRelease = await page.request.post(`/api/v1/admin/releases/${releaseId}/publish`, {
+    headers: { 'x-csrf-token': csrf },
+  })
+  expect(publishRelease.ok()).toBeTruthy()
+  const publishProduct = await page.request.post(`/api/v1/admin/products/${productId}/publish`, {
+    headers: { 'x-csrf-token': csrf },
+  })
+  expect(publishProduct.ok()).toBeTruthy()
+
+  // Public API exposes the product, release and downloadable artifact.
+  const publicProduct = await request.get(`/api/v1/public/products/${slug}`)
+  expect(publicProduct.ok()).toBeTruthy()
+  expect((await publicProduct.json()).data.name).toBe('AI E2E 固件')
+  const publicReleases = await request.get(`/api/v1/public/products/${slug}/releases`)
+  const releaseItems = (await publicReleases.json()).data.items as Array<{
+    version: string
+    artifacts: Array<{ download_url: string }>
+  }>
+  expect(releaseItems[0].version).toBe('1.0.0')
+  const publicDownload = await request.get(releaseItems[0].artifacts[0].download_url)
+  expect(publicDownload.ok()).toBeTruthy()
+  expect((await publicDownload.body()).equals(artifactBytes)).toBe(true)
+
+  // Client protocol sees the upgrade and can download the artifact.
+  const adminProduct = await page.request.get(`/api/v1/admin/products/${productId}`)
+  const appKey = (await adminProduct.json()).data.app_key as string
+  const checkResp = await request.post('/api/v1/client/updates/check', {
+    headers: { 'x-app-key': appKey, 'x-device-id': 'e2e-device-0001' },
+    data: { current_version: '0.9.0', platform: 'firmware', arch: 'arm64' },
+  })
+  expect(checkResp.ok()).toBeTruthy()
+  const update = (await checkResp.json()).data
+  expect(update.update_available).toBe(true)
+  expect(update.release.version).toBe('1.0.0')
+  const artifactUrl = update.release.artifacts[0].download_url as string
+  const clientDownload = await request.get(artifactUrl)
+  expect(clientDownload.ok()).toBeTruthy()
+  expect((await clientDownload.body()).equals(artifactBytes)).toBe(true)
+})

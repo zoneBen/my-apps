@@ -42,7 +42,7 @@ async function submit(): Promise<void> {
 
 <template>
   <div class="admin-login">
-    <el-form class="admin-login__card" label-position="top" @submit.prevent="submit">
+    <el-form class="admin-login__card" label-position="top">
       <div class="eyebrow">Admin Console</div>
       <h1>登录管理后台</h1>
 
@@ -71,9 +71,10 @@ async function submit(): Promise<void> {
 
       <el-button
         type="primary"
-        native-type="submit"
+        native-type="button"
         :loading="submitting"
         style="width: 100%"
+        @click="submit"
       >
         登录
       </el-button>

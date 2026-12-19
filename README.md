@@ -19,7 +19,7 @@
 - 安全加固与演练（M5）：管理端写请求 Origin/Host 同源校验；图片/视频上传魔数识别与类型规范化；SQLite 在线备份命令 `apphub backup` 与迁移前自动备份（`data/backups/pre-migrate-*.db`）；新增 0002 索引迁移；前端单测补齐（http 封装、访客标识、日期工具）；备份恢复与升级演练记录见 `docs/11-m5-security-hardening.md`
 - 打包与发布（M4）：Windows 服务子命令（`install-service` / `uninstall-service` / `run-service`，开机自启与失败重启）；cargo-deb / cargo-generate-rpm 元数据与 deb/rpm 维护脚本；tar.gz 构建与 `install.sh` / `uninstall.sh`；`.github/workflows/release.yml` 支持 tag `v*` 自动发布与手动触发（版本解析、Linux/Windows 构建矩阵、deb/rpm/tar.gz/exe 打包、目标发行版容器安装冒烟、Windows 服务冒烟、SHA256SUMS、GitHub Release）
 
-尚未完成：覆盖率统计门槛与 Playwright 浏览器 E2E（含 AI Key 上传→人工发布→客户端升级可见的浏览器级冒烟）可在后续迭代补齐。
+测试：后端 58 个单元/集成测试；前端 Vitest 单元测试 + 关键模块 80% 覆盖率阈值；Playwright 浏览器 E2E（公开站、管理后台、AI Key 上传→人工发布→客户端升级可见）见 `web/e2e/`，CI `e2e` 任务自动运行。后端覆盖率基线统计（`cargo llvm-cov`）可在后续迭代补齐。
 
 ## 本地运行
 
