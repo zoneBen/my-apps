@@ -319,7 +319,14 @@ impl Database {
         match self {
             #[cfg(feature = "db-sqlite")]
             Self::Sqlite(pool) => Ok(DbTx {
-                inner: DbTxInner::Sqlite(pool.begin().await.map_err(map_sqlx_error)?),
+                // Use BEGIN IMMEDIATE so SQLite acquires the write lock up front
+                // (honoring busy_timeout) instead of failing later with
+                // SQLITE_BUSY_SNAPSHOT when a deferred read transaction upgrades.
+                inner: DbTxInner::Sqlite(
+                    pool.begin_with("BEGIN IMMEDIATE")
+                        .await
+                        .map_err(map_sqlx_error)?,
+                ),
             }),
             #[cfg(feature = "db-postgres")]
             Self::Postgres(pool) => Ok(DbTx {
@@ -571,13 +578,16 @@ async fn run_sqlite_migrations(pool: &sqlx::SqlitePool) -> Result<(), DbError> {
 }
 
 #[cfg(feature = "db-sqlite")]
+const SQLITE_BUSY_TIMEOUT: Duration = Duration::from_secs(15);
+
+#[cfg(feature = "db-sqlite")]
 fn sqlite_connect_options() -> sqlx::sqlite::SqliteConnectOptions {
     sqlx::sqlite::SqliteConnectOptions::new()
         .create_if_missing(true)
         .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
         .synchronous(sqlx::sqlite::SqliteSynchronous::Normal)
         .foreign_keys(true)
-        .busy_timeout(Duration::from_secs(5))
+        .busy_timeout(SQLITE_BUSY_TIMEOUT)
 }
 
 #[cfg(feature = "db-sqlite")]
@@ -631,7 +641,7 @@ async fn connect_sqlite_url(url: &str, options: ConnectOptions) -> Result<Databa
         .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
         .synchronous(sqlx::sqlite::SqliteSynchronous::Normal)
         .foreign_keys(true)
-        .busy_timeout(Duration::from_secs(5));
+        .busy_timeout(SQLITE_BUSY_TIMEOUT);
     let pool = sqlx::sqlite::SqlitePoolOptions::new()
         .max_connections(options.max_connections.max(1))
         .connect_with(parsed)
@@ -696,6 +706,79 @@ mod tests {
         .await
         .expect("count tables");
         assert_eq!(count, 4);
+
+        let busy_timeout: i64 = sqlx::query_scalar("PRAGMA busy_timeout")
+            .fetch_one(pool)
+            .await
+            .expect("busy timeout");
+        assert_eq!(busy_timeout, SQLITE_BUSY_TIMEOUT.as_millis() as i64);
+        let journal_mode: String = sqlx::query_scalar("PRAGMA journal_mode")
+            .fetch_one(pool)
+            .await
+            .expect("journal mode");
+        assert_eq!(journal_mode.to_ascii_lowercase(), "wal");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn sqlite_write_transactions_serialize_with_immediate_lock() {
+        use crate::DbAccess;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db = Database::connect(
+            &DbTarget::SqlitePath(dir.path().join("concurrent.db")),
+            ConnectOptions {
+                max_connections: 2,
+                auto_migrate: true,
+            },
+        )
+        .await
+        .expect("connect");
+
+        let mut first = db.begin().await.expect("begin first");
+        // Simulate a read-then-write transaction (e.g. hot score recompute).
+        first
+            .fetch_all("SELECT key FROM settings LIMIT 1", &[])
+            .await
+            .expect("read in first tx");
+
+        let second_db = db.clone();
+        let second = tokio::spawn(async move {
+            let started = std::time::Instant::now();
+            let mut second_tx = second_db.begin().await.expect("begin second");
+            second_tx
+                .execute(
+                    "INSERT INTO settings (key, value_json, updated_at) VALUES (?, ?, ?)",
+                    &[
+                        DbValue::text("test.second"),
+                        DbValue::text("1"),
+                        DbValue::int(1),
+                    ],
+                )
+                .await
+                .expect("insert second");
+            second_tx.commit().await.expect("commit second");
+            started.elapsed()
+        });
+
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        first
+            .execute(
+                "INSERT INTO settings (key, value_json, updated_at) VALUES (?, ?, ?)",
+                &[
+                    DbValue::text("test.first"),
+                    DbValue::text("1"),
+                    DbValue::int(1),
+                ],
+            )
+            .await
+            .expect("insert first");
+        first.commit().await.expect("commit first");
+
+        let elapsed = second.await.expect("join second writer");
+        assert!(
+            elapsed >= Duration::from_millis(60),
+            "second writer should wait for the immediate write lock, waited {elapsed:?}"
+        );
     }
 
     #[tokio::test]

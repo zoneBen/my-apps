@@ -479,11 +479,14 @@ async fn run_view_flush_loop(state: AppState) {
 
 async fn run_hot_score_loop(state: AppState) {
     loop {
-        if let Err(err) = recompute_hot_once(&state).await {
-            tracing::warn!(error = %err, "hot score recompute failed");
-        }
-        let interval = hot_recompute_interval_secs(&state).await;
-        tokio::time::sleep(Duration::from_secs(interval)).await;
+        let delay = match recompute_hot_once(&state).await {
+            Ok(()) => hot_recompute_interval_secs(&state).await,
+            Err(err) => {
+                tracing::warn!(error = %err, "hot score recompute failed");
+                10
+            }
+        };
+        tokio::time::sleep(Duration::from_secs(delay)).await;
     }
 }
 

@@ -55,7 +55,7 @@ erDiagram
 
 通用列：`created_at BIGINT NOT NULL`、`updated_at BIGINT NOT NULL`（如无更新语义的表可省略 `updated_at`）。外键统一 `ON DELETE` 策略按表定义，且 SQLite 连接必须执行 `PRAGMA foreign_keys = ON`。
 
-SQLite 连接初始化（每次建连）：`PRAGMA journal_mode = WAL`、`PRAGMA synchronous = NORMAL`、`PRAGMA foreign_keys = ON`、`PRAGMA busy_timeout = 5000`；写事务使用 `BEGIN IMMEDIATE` 避免升级锁冲突；连接池建议 `max_connections = 8`。PostgreSQL 连接池默认 10。
+SQLite 连接初始化（每次建连）：`PRAGMA journal_mode = WAL`、`PRAGMA synchronous = NORMAL`、`PRAGMA foreign_keys = ON`、`PRAGMA busy_timeout = 15000`；写事务使用 `BEGIN IMMEDIATE` 避免读事务升级写锁时的 `SQLITE_BUSY_SNAPSHOT`（数据库被锁）；连接池建议 `max_connections = 8`。PostgreSQL 连接池默认 10。
 
 迁移目录：`migrations/sqlite/*.sql` 与 `migrations/postgres/*.sql` 版本号一一对应，启动时按配置的方言执行 `sqlx::migrate!`。任何模型变更必须同时提交两份迁移。
 
