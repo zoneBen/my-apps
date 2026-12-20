@@ -163,7 +163,8 @@ async fn create_release(
         &NewArtifact {
             id: Uuid::now_v7().to_string(),
             release_id: release_id.clone(),
-            file_id: file_id.clone(),
+            file_id: Some(file_id.clone()),
+            external_url: None,
             name: format!("pkg-{version}.bin"),
             kind: "firmware".to_owned(),
             size_bytes: 3,

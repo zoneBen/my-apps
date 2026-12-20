@@ -218,6 +218,73 @@ async function saveDetail(): Promise<void> {
 
 // ---- artifacts ----
 const artifactKind = ref('firmware')
+const linkDialogVisible = ref(false)
+const linkSaving = ref(false)
+const linkError = ref('')
+const linkForm = reactive({
+  name: '',
+  url: '',
+  kind: 'firmware',
+  sha256: '',
+  sizeBytes: 0,
+})
+
+function openLinkDialog(): void {
+  linkForm.name = ''
+  linkForm.url = ''
+  linkForm.kind = artifactKind.value
+  linkForm.sha256 = ''
+  linkForm.sizeBytes = 0
+  linkError.value = ''
+  linkDialogVisible.value = true
+}
+
+async function submitLinkArtifact(): Promise<void> {
+  const release = selected.value
+  if (!release) return
+  if (release.status !== 'draft') {
+    linkError.value = '仅草稿版本可以添加制品'
+    return
+  }
+  const name = linkForm.name.trim()
+  const url = linkForm.url.trim()
+  const sha256 = linkForm.sha256.trim()
+  if (!name) {
+    linkError.value = '请输入显示名称'
+    return
+  }
+  if (!/^https?:\/\/\S+$/i.test(url)) {
+    linkError.value = '请输入合法的 http/https 外部链接'
+    return
+  }
+  if (sha256 && !/^[0-9a-fA-F]{64}$/.test(sha256)) {
+    linkError.value = 'SHA-256 必须是 64 位十六进制字符串'
+    return
+  }
+  const sizeBytes = linkForm.sizeBytes ?? 0
+  if (!Number.isInteger(sizeBytes) || sizeBytes < 0) {
+    linkError.value = '文件大小必须是非负整数'
+    return
+  }
+  linkSaving.value = true
+  linkError.value = ''
+  try {
+    await addArtifact(release.id, {
+      url,
+      name,
+      kind: linkForm.kind,
+      sha256: sha256 || undefined,
+      size_bytes: sizeBytes,
+    })
+    linkDialogVisible.value = false
+    ElMessage.success('链接制品已添加')
+    await loadAll(true)
+  } catch (error: unknown) {
+    linkError.value = getErrorMessage(error)
+  } finally {
+    linkSaving.value = false
+  }
+}
 
 async function onArtifactUploaded(file: FileDto): Promise<void> {
   const release = selected.value
@@ -458,27 +525,45 @@ async function handleDelete(): Promise<void> {
                 />
               </ElSelect>
               <FileUploader purpose="artifact" label="上传并添加制品" @uploaded="onArtifactUploaded" />
+              <ElButton size="small" @click="openLinkDialog">添加链接制品</ElButton>
             </div>
           </div>
 
           <ElTable :data="selected.artifacts" size="small" empty-text="暂无制品，发布前至少添加一个制品">
-            <ElTableColumn prop="name" label="文件名" min-width="180" />
+            <ElTableColumn label="文件名" min-width="180">
+              <template #default="{ row }">
+                <span class="artifact-name-cell">
+                  <span>{{ row.name }}</span>
+                  <ElTag v-if="row.is_external" size="small" type="warning">外链</ElTag>
+                </span>
+              </template>
+            </ElTableColumn>
             <ElTableColumn label="类型" width="90">
               <template #default="{ row }">
                 {{ kindOptions.find((option) => option.value === row.kind)?.label ?? row.kind }}
               </template>
             </ElTableColumn>
             <ElTableColumn label="大小" width="100">
-              <template #default="{ row }">{{ formatBytes(row.size_bytes) }}</template>
+              <template #default="{ row }">
+                <template v-if="row.is_external">
+                  {{ row.size_bytes > 0 ? formatBytes(row.size_bytes) : '外链' }}
+                </template>
+                <template v-else>{{ formatBytes(row.size_bytes) }}</template>
+              </template>
             </ElTableColumn>
             <ElTableColumn label="SHA-256" width="140">
               <template #default="{ row }">
-                <code class="mono" :title="row.sha256">{{ row.sha256.slice(0, 12) }}…</code>
+                <code v-if="row.sha256" class="mono" :title="row.sha256">
+                  {{ row.sha256.slice(0, 12) }}…
+                </code>
+                <span v-else class="muted">—</span>
               </template>
             </ElTableColumn>
             <ElTableColumn label="操作" width="130">
               <template #default="{ row }">
-                <a :href="row.file_url" target="_blank" rel="noopener" class="table-link">下载</a>
+                <a :href="row.file_url" target="_blank" rel="noopener" class="table-link">
+                  {{ row.is_external ? '打开' : '下载' }}
+                </a>
                 <ElButton
                   v-if="isDraft"
                   size="small"
@@ -540,6 +625,61 @@ async function handleDelete(): Promise<void> {
       <template #footer>
         <ElButton @click="createVisible = false">取消</ElButton>
         <ElButton type="primary" :loading="busy" @click="submitCreate">创建草稿</ElButton>
+      </template>
+    </ElDialog>
+
+    <ElDialog v-model="linkDialogVisible" title="添加链接制品" width="560px">
+      <ElForm label-position="top" @submit.prevent>
+        <div class="form-grid">
+          <ElFormItem label="显示名称" required>
+            <ElInput
+              v-model="linkForm.name"
+              maxlength="255"
+              placeholder="如：fw-1.3.0.bin"
+              @keyup.enter="submitLinkArtifact"
+            />
+          </ElFormItem>
+          <ElFormItem label="制品类型">
+            <ElSelect v-model="linkForm.kind" style="width: 100%">
+              <ElOption
+                v-for="option in kindOptions"
+                :key="option.value"
+                :label="option.label"
+                :value="option.value"
+              />
+            </ElSelect>
+          </ElFormItem>
+        </div>
+        <ElFormItem label="外部链接" required>
+          <ElInput
+            v-model="linkForm.url"
+            maxlength="2048"
+            placeholder="https://downloads.example.com/fw-1.3.0.bin"
+            @keyup.enter="submitLinkArtifact"
+          />
+        </ElFormItem>
+        <div class="form-grid">
+          <ElFormItem label="SHA-256（可选）">
+            <ElInput v-model="linkForm.sha256" maxlength="64" placeholder="64 位十六进制校验和" />
+          </ElFormItem>
+          <ElFormItem label="文件大小（字节，可选）">
+            <ElInputNumber
+              v-model="linkForm.sizeBytes"
+              :min="0"
+              :step="1"
+              :precision="0"
+              style="width: 100%"
+            />
+          </ElFormItem>
+        </div>
+        <p class="link-hint">
+          客户端将直接通过该链接下载制品；填写校验和与大小后，客户端可进行完整性校验。
+        </p>
+        <p v-if="linkError" class="link-error">{{ linkError }}</p>
+      </ElForm>
+      <template #footer>
+        <ElButton @click="linkDialogVisible = false">取消</ElButton>
+        <ElButton type="primary" :loading="linkSaving" @click="submitLinkArtifact">添加</ElButton>
       </template>
     </ElDialog>
   </div>
@@ -633,6 +773,30 @@ async function handleDelete(): Promise<void> {
   gap: 8px;
   align-items: center;
   flex-wrap: wrap;
+}
+
+.artifact-name-cell {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.link-hint {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--color-ink-faint);
+}
+
+.link-error {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(251, 113, 133, 0.3);
+  background: rgba(251, 113, 133, 0.08);
+  color: var(--color-danger);
+  font-size: 13px;
 }
 
 .mono {

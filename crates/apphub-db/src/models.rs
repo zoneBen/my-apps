@@ -351,7 +351,8 @@ pub struct ReleaseFilter {
 pub struct ReleaseArtifact {
     pub id: String,
     pub release_id: String,
-    pub file_id: String,
+    pub file_id: Option<String>,
+    pub external_url: Option<String>,
     pub name: String,
     pub kind: String,
     pub size_bytes: i64,
@@ -367,7 +368,8 @@ pub struct ReleaseArtifact {
 pub struct NewArtifact {
     pub id: String,
     pub release_id: String,
-    pub file_id: String,
+    pub file_id: Option<String>,
+    pub external_url: Option<String>,
     pub name: String,
     pub kind: String,
     pub size_bytes: i64,

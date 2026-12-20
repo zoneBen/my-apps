@@ -25,6 +25,12 @@ const routes: RouteRecordRaw[] = [
         component: () => import('../views/public/ProductDetailView.vue'),
         meta: { title: '产品详情' },
       },
+      {
+        path: 'tutorials',
+        name: 'tutorials',
+        component: () => import('../views/public/TutorialView.vue'),
+        meta: { title: '接入教程' },
+      },
     ],
   },
   {

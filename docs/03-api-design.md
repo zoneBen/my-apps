@@ -141,7 +141,7 @@
 |---|---|---|
 | GET | `/home` | 首页三榜：`featured`、`latest`、`hot` 各返回精简产品卡片；可选 `limit`（默认 8，最大 20） |
 | GET | `/products` | 列表/搜索：`q`、`type`、`category`（slug）、`tag`、`sort`（`latest` 默认 / `hot` / `likes` / `views` / `downloads`）、`featured`、分页 |
-| GET | `/products/{slug}` | 产品详情：基本信息、Markdown 详情、媒体、标签、统计、主发布通道摘要、版本列表（可选） |
+| GET | `/products/{slug}` | 产品详情：基本信息、Markdown 详情、媒体、标签、统计、主发布通道摘要、版本列表（可选）与 `related_products`（仅已发布关联产品的卡片） |
 | GET | `/products/{slug}/releases` | 已发布版本列表：可选 `platform`、`arch`、`channel`、分页；不含草稿/已撤回 |
 | POST | `/products/{slug}/view` | 浏览上报；头 `X-Visitor-Id`；返回 204 或当前计数 |
 | POST | `/products/{slug}/like` | 点赞；头 `X-Visitor-Id`；幂等；返回 `{ liked, like_count }` |
@@ -151,7 +151,7 @@
 
 **产品卡片字段**（`ProductCard`）：`id, slug, name, summary, type, cover_url, video_url, video_poster_url, category { id, slug, name } | null, tags, like_count, view_count, download_count, featured, published_at, latest_version`（`latest_version` 为默认通道最新已发布版本，可空）。
 
-**详情字段**：卡片字段 + `description_md, gallery [{ kind, url, poster_url, alt }], releases_summary [{ channel, version, platform, arch, published_at }], created_at, updated_at`。
+**详情字段**：卡片字段 + `description_md, gallery [{ kind, url, poster_url, alt }], releases_summary [{ channel, version, platform, arch, published_at }], related_products [ProductCard], created_at, updated_at`。
 
 **列表搜索**：`q` 对 `name` / `summary` 做不区分大小写的子串匹配（`%`、`_` 转义），长度 ≤ 64；带索引字段的过滤先做，`LIKE` 仅作最后过滤。空结果正常返回。
 
@@ -180,7 +180,7 @@
 | GET | `/products` | 管理列表：`q`、`status`、`type`、`featured`、分页；含草稿/归档 |
 | POST | `/products` | 创建产品（默认 draft，自动生成 AppKey/AppSecret 与默认 `stable` 通道）；`slug` 唯一冲突返回 409 |
 | GET | `/products/{id}` | 产品完整信息（含隐藏字段；AppSecret 不回显，仅返回掩码） |
-| PUT | `/products/{id}` | 全量更新可编辑字段（不含计数、AppKey） |
+| PUT | `/products/{id}` | 全量更新可编辑字段（不含计数、AppKey）；`related_product_ids` 可多选关联产品（双向生效，最多 50 个），详情返回 `related_products` 摘要 |
 | DELETE | `/products/{id}` | 归档（`status=archived`）并下架；物理删除仅允许无发布记录且无设备的草稿产品 |
 | POST | `/products/{id}/publish` | 校验至少有一个已发布版本或封面后上架为 `published`，写 `published_at` |
 | POST | `/products/{id}/unpublish` | 下架为 `draft`（保留数据） |
@@ -202,11 +202,11 @@
 | PUT | `/channels/{id}` | 更新通道；不可删除默认通道（需先转移默认） |
 | DELETE | `/channels/{id}` | 删除非默认且无发布记录的通道；否则 409 |
 | GET | `/products/{id}/releases` | 发布列表：`channel_id`、`platform`、`arch`、`status`、分页 |
-| POST | `/products/{id}/releases` | 创建发布草稿 `{ channel_id, version, platform, arch, title, notes_md, artifacts?: [{ file_id, name, kind, signature, sort_order }] }`；唯一约束冲突 409 |
+| POST | `/products/{id}/releases` | 创建发布草稿 `{ channel_id, version, platform, arch, title, notes_md, artifacts?: [{ file_id 或 url, name, kind, signature?, sort_order?, sha256?, size_bytes? }] }`；制品来源二选一（上传文件或外部 http/https 链接）；唯一约束冲突 409 |
 | GET | `/releases/{id}` | 发布详情 + 制品列表 |
 | PUT | `/releases/{id}` | 更新草稿（已发布版本仅允许更新 title、notes_md（审计记录）与 `yanked` 操作；版本号/通道/平台/架构不可改） |
 | DELETE | `/releases/{id}` | 仅允许删除草稿发布 |
-| POST | `/releases/{id}/artifacts` | 挂载制品 `{ file_id, name, kind, signature }` |
+| POST | `/releases/{id}/artifacts` | 挂载制品 `{ file_id 或 url, name, kind, signature?, sha256?, size_bytes? }`；响应含 `is_external` / `external_url`，外部链接 `file_url` 即外链地址 |
 | PUT | `/releases/{id}/artifacts/{artifactId}` | 修改制品名称/排序/签名 |
 | DELETE | `/releases/{id}/artifacts/{artifactId}` | 仅草稿可移除制品；移除后文件转回 private（若无其他公开引用） |
 | POST | `/releases/{id}/publish` | 校验制品 ≥ 1、版本合法 → `published`、写 `published_at`、制品文件置 public、重算热度、审计 |

@@ -140,7 +140,7 @@ INIT=$(curl -sS -X POST "$BASE/api/v1/open/uploads/init" \
 | POST | `/open/products/{id}/releases` | `releases:write`（`publish=true` 还需 `releases:publish`） | 创建发布草稿，可内联制品；见下方示例 |
 | GET | `/open/releases/{id}` | `releases:read` | 发布详情与制品（含草稿） |
 | PUT | `/open/releases/{id}` | `releases:write` | 更新草稿字段（`title`、`notes_md`、`mandatory`、`min_supported_version`、`rollout_percent`）；已发布版本不可改 |
-| POST | `/open/releases/{id}/artifacts` | `releases:write` | 为草稿发布追加制品 `{ file_id, name, kind, signature }` |
+| POST | `/open/releases/{id}/artifacts` | `releases:write` | 为草稿发布追加制品：`{ file_id 或 url, name, kind, signature?, sha256?, size_bytes? }`（上传文件与外部 http/https 链接二选一） |
 | DELETE | `/open/releases/{id}/artifacts/{artifactId}` | `releases:write` | 从草稿发布移除制品（发布后不可移除） |
 | POST | `/open/releases/{id}/publish` | `releases:publish` | 发布：要求至少 1 个制品；成功后 `status=published`，制品文件转 public，客户端升级检查可见 |
 | POST | `/open/releases/{id}/yank` | `releases:publish` | 撤回发布，停止新下发 |
@@ -175,6 +175,7 @@ INIT=$(curl -sS -X POST "$BASE/api/v1/open/uploads/init" \
 - `publish = false`（缺省）：只创建草稿，适合默认的“AI 上传（仅草稿）”密钥；管理员在后台审核后发布；
 - `publish = true`：要求 Key 具有 `releases:publish`；在同一请求中创建并发布（等价于创建草稿后调用 publish），校验失败时整体不发布；
 - 同一发布可在发布前通过 `POST /open/releases/{id}/artifacts` 追加制品（`releases:write`），或通过 `PUT /open/releases/{id}` 更新 `title/notes_md/mandatory/min_supported_version/rollout_percent`。
+- 制品除使用上传返回的 `file_id` 外，也可提供外部链接 `url`（仅 http/https），可选 `sha256`（64 位十六进制）与 `size_bytes`；两者只能二选一。外链制品的 `file_url` / 客户端 `download_url` 直接指向该外链地址。
 
 ### 5.5 指标概览
 

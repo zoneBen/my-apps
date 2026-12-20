@@ -45,6 +45,14 @@ export interface AdminProductListItem {
   updated_at: number
 }
 
+export interface RelatedProductRef {
+  id: string
+  slug: string
+  name: string
+  type: string
+  status: string
+}
+
 export interface AdminProduct {
   id: string
   slug: string
@@ -75,6 +83,7 @@ export interface AdminProduct {
   updated_at: number
   tags: string[]
   media: AdminMedia[]
+  related_products: RelatedProductRef[]
 }
 
 export interface MediaInput {
@@ -98,6 +107,7 @@ export interface ProductPayload {
   video_file_id?: string | null
   video_poster_file_id?: string | null
   media?: MediaInput[]
+  related_product_ids: string[]
 }
 
 export interface CreateProductPayload extends ProductPayload {
@@ -123,7 +133,9 @@ export interface Channel {
 
 export interface Artifact {
   id: string
-  file_id: string
+  file_id: string | null
+  external_url: string | null
+  is_external: boolean
   name: string
   kind: string
   size_bytes: number
@@ -408,7 +420,16 @@ export async function deleteRelease(id: string): Promise<void> {
 
 export async function addArtifact(
   releaseId: string,
-  payload: { file_id: string; name: string; kind: string; signature?: string | null; sort_order?: number },
+  payload: {
+    file_id?: string
+    url?: string
+    name: string
+    kind: string
+    signature?: string | null
+    sort_order?: number
+    sha256?: string
+    size_bytes?: number
+  },
 ): Promise<Artifact> {
   const { data } = await apiRequest<Artifact>(`/api/v1/admin/releases/${releaseId}/artifacts`, {
     method: 'POST',

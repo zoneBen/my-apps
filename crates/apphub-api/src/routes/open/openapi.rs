@@ -111,12 +111,16 @@ pub fn document() -> Json<Value> {
                                 "rollout_percent": { "type": "integer", "minimum": 0, "maximum": 100 },
                                 "artifacts": { "type": "array", "items": {
                                     "type": "object",
-                                    "required": ["file_id", "name", "kind"],
+                                    "required": ["name", "kind"],
+                                    "description": "Provide exactly one of file_id (uploaded file) or url (external http/https link)",
                                     "properties": {
-                                        "file_id": { "type": "string" },
+                                        "file_id": { "type": "string", "description": "Uploaded file id from /open/uploads" },
+                                        "url": { "type": "string", "description": "External http/https artifact link; mutually exclusive with file_id" },
                                         "name": { "type": "string" },
                                         "kind": { "enum": ["installer", "firmware", "image", "archive", "checksum", "signature", "other"] },
-                                        "signature": { "type": "string" }
+                                        "signature": { "type": "string" },
+                                        "sha256": { "type": "string", "description": "Optional 64-char hex checksum for external links" },
+                                        "size_bytes": { "type": "integer", "minimum": 0, "description": "Optional size for external links" }
                                     }
                                 } },
                                 "publish": { "type": "boolean", "default": false }
@@ -131,7 +135,7 @@ pub fn document() -> Json<Value> {
                 "put": { "summary": "Update draft release fields (requires releases:write); non-draft -> 409", "tags": ["releases"], "responses": { "200": { "description": "Updated release" } } }
             },
             "/api/v1/open/releases/{id}/artifacts": {
-                "post": { "summary": "Attach an artifact to a draft release (requires releases:write)", "tags": ["releases"], "responses": { "200": { "description": "Artifact" } } }
+                "post": { "summary": "Attach an artifact to a draft release (requires releases:write): either uploaded file_id or external url", "tags": ["releases"], "responses": { "200": { "description": "Artifact" } } }
             },
             "/api/v1/open/releases/{id}/artifacts/{artifact_id}": {
                 "delete": { "summary": "Remove an artifact from a draft release (requires releases:write)", "tags": ["releases"], "responses": { "204": { "description": "Removed" } } }

@@ -69,6 +69,8 @@ pub struct CreateProductBody {
     pub video_poster_file_id: Option<String>,
     #[serde(default)]
     pub media: Vec<MediaInput>,
+    #[serde(default)]
+    pub related_product_ids: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -89,6 +91,7 @@ pub struct UpdateProductBody {
     pub video_file_id: Option<String>,
     pub video_poster_file_id: Option<String>,
     pub media: Option<Vec<MediaInput>>,
+    pub related_product_ids: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -241,6 +244,49 @@ pub(crate) async fn ensure_category_exists(
     Ok(())
 }
 
+pub(crate) async fn validate_related_product_ids(
+    db: &mut apphub_db::Database,
+    current_product_id: Option<&str>,
+    ids: &[String],
+) -> ApiResult<Vec<String>> {
+    if ids.len() > 50 {
+        return Err(ApiError::validation_details(
+            "关联产品数量不能超过 50 个",
+            json!({ "field": "related_product_ids" }),
+        ));
+    }
+    let mut unique: Vec<String> = Vec::with_capacity(ids.len());
+    for raw in ids {
+        let id = raw.trim();
+        if id.is_empty() {
+            return Err(ApiError::validation_details(
+                "关联产品 ID 不能为空",
+                json!({ "field": "related_product_ids" }),
+            ));
+        }
+        if current_product_id.is_some_and(|current| current == id) {
+            return Err(ApiError::validation_details(
+                "产品不能关联到自身",
+                json!({ "field": "related_product_ids", "id": id }),
+            ));
+        }
+        if unique.iter().any(|existing| existing == id) {
+            continue;
+        }
+        let related = repo::products::get_product(db, id)
+            .await
+            .map_err(ApiError::from_db)?;
+        if related.is_none() {
+            return Err(ApiError::validation_details(
+                "关联的产品不存在",
+                json!({ "field": "related_product_ids", "id": id }),
+            ));
+        }
+        unique.push(id.to_owned());
+    }
+    Ok(unique)
+}
+
 pub(crate) async fn validate_media(
     db: &mut apphub_db::Database,
     product_id: &str,
@@ -360,6 +406,8 @@ async fn create_product(
     )
     .await?;
     let media = validate_media(&mut db, &product_id, &body.media, now).await?;
+    let related_ids =
+        validate_related_product_ids(&mut db, Some(&product_id), &body.related_product_ids).await?;
 
     let app_key = format!(
         "ak_{}",
@@ -411,6 +459,9 @@ async fn create_product(
     .await
     .map_err(ApiError::from_db)?;
     repo::products::replace_product_media(&mut tx, &product_id, &media)
+        .await
+        .map_err(ApiError::from_db)?;
+    repo::products::replace_product_relations(&mut tx, &product_id, &related_ids, now)
         .await
         .map_err(ApiError::from_db)?;
     repo::audit::insert_audit(
@@ -486,6 +537,10 @@ async fn update_product(
         Some(inputs) => Some(validate_media(&mut db, &product_id, inputs, now_ms()).await?),
         None => None,
     };
+    let related_ids = match body.related_product_ids.as_ref() {
+        Some(ids) => Some(validate_related_product_ids(&mut db, Some(&product_id), ids).await?),
+        None => None,
+    };
 
     let now = now_ms();
     let row = UpdateProductRow {
@@ -511,6 +566,11 @@ async fn update_product(
         .map_err(ApiError::from_db)?;
     if let Some(media) = media.as_ref() {
         repo::products::replace_product_media(&mut tx, &product_id, media)
+            .await
+            .map_err(ApiError::from_db)?;
+    }
+    if let Some(related_ids) = related_ids.as_ref() {
+        repo::products::replace_product_relations(&mut tx, &product_id, related_ids, now)
             .await
             .map_err(ApiError::from_db)?;
     }

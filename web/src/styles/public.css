@@ -205,6 +205,22 @@
   gap: 8px;
 }
 
+.site-footer__links {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.site-footer__links a {
+  color: #8eedfa;
+  transition: color var(--duration-fast) var(--ease-out);
+}
+
+.site-footer__links a:hover {
+  color: #d5fbff;
+}
+
 .site-footer__dot {
   width: 6px;
   height: 6px;

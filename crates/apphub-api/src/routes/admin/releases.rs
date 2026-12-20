@@ -24,7 +24,9 @@ use crate::state::AppState;
 #[derive(Debug, Serialize)]
 pub struct ArtifactDto {
     pub id: String,
-    pub file_id: String,
+    pub file_id: Option<String>,
+    pub external_url: Option<String>,
+    pub is_external: bool,
     pub name: String,
     pub kind: String,
     pub size_bytes: i64,
@@ -39,10 +41,20 @@ pub struct ArtifactDto {
 
 impl From<ReleaseArtifact> for ArtifactDto {
     fn from(artifact: ReleaseArtifact) -> Self {
+        let is_external = artifact.external_url.is_some();
+        let file_url = match artifact.external_url.as_deref() {
+            Some(url) => url.to_owned(),
+            None => artifact
+                .file_id
+                .as_deref()
+                .map(|file_id| format!("/api/v1/admin/files/{file_id}"))
+                .unwrap_or_default(),
+        };
         Self {
-            file_url: format!("/api/v1/admin/files/{}", artifact.file_id),
             id: artifact.id,
             file_id: artifact.file_id,
+            external_url: artifact.external_url,
+            is_external,
             name: artifact.name,
             kind: artifact.kind,
             size_bytes: artifact.size_bytes,
@@ -50,6 +62,7 @@ impl From<ReleaseArtifact> for ArtifactDto {
             signature: artifact.signature,
             sort_order: artifact.sort_order,
             download_count: artifact.download_count,
+            file_url,
             created_at: artifact.created_at,
             updated_at: artifact.updated_at,
         }
@@ -93,11 +106,17 @@ pub struct ReleaseListQuery {
 
 #[derive(Debug, Deserialize, Clone)]
 pub struct ArtifactInput {
-    pub file_id: String,
+    pub file_id: Option<String>,
+    #[serde(default, alias = "external_url")]
+    pub url: Option<String>,
     pub name: String,
     pub kind: String,
     pub signature: Option<String>,
     pub sort_order: Option<i64>,
+    #[serde(default)]
+    pub sha256: Option<String>,
+    #[serde(default)]
+    pub size_bytes: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -131,11 +150,17 @@ pub struct UpdateReleaseBody {
 
 #[derive(Debug, Deserialize)]
 pub struct AddArtifactBody {
-    pub file_id: String,
+    pub file_id: Option<String>,
+    #[serde(default, alias = "external_url")]
+    pub url: Option<String>,
     pub name: String,
     pub kind: String,
     pub signature: Option<String>,
     pub sort_order: Option<i64>,
+    #[serde(default)]
+    pub sha256: Option<String>,
+    #[serde(default)]
+    pub size_bytes: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -272,6 +297,39 @@ pub(crate) fn normalize_signature(value: Option<&str>) -> Option<String> {
         .map(|v| v.chars().take(4096).collect())
 }
 
+pub(crate) fn validate_external_url(value: &str) -> ApiResult<String> {
+    let url = value.trim();
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"));
+    let allowed = rest.is_some_and(|tail| !tail.is_empty() && !tail.starts_with('/'))
+        && url.len() <= 2048
+        && !url.chars().any(|ch| ch.is_control() || ch.is_whitespace());
+    if !allowed {
+        return Err(ApiError::validation_details(
+            "外部链接必须是合法的 http/https 地址",
+            json!({ "field": "url" }),
+        ));
+    }
+    Ok(url.to_owned())
+}
+
+pub(crate) fn normalize_artifact_sha256(value: Option<&str>) -> ApiResult<String> {
+    match value.map(str::trim).filter(|v| !v.is_empty()) {
+        None => Ok(String::new()),
+        Some(raw) => {
+            let normalized = raw.to_ascii_lowercase();
+            if normalized.len() != 64 || !normalized.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return Err(ApiError::validation_details(
+                    "SHA-256 必须是 64 位十六进制字符串",
+                    json!({ "field": "sha256" }),
+                ));
+            }
+            Ok(normalized)
+        }
+    }
+}
+
 pub(crate) async fn build_new_artifact(
     db: &mut Database,
     release_id: &str,
@@ -279,27 +337,77 @@ pub(crate) async fn build_new_artifact(
     fallback_sort: i64,
     now: i64,
 ) -> ApiResult<NewArtifact> {
-    let file = repo::files::get_file(db, &input.file_id)
-        .await
-        .map_err(ApiError::from_db)?
-        .ok_or_else(|| {
-            ApiError::validation_details(
-                "制品引用的文件不存在",
-                json!({ "field": "file_id", "file_id": input.file_id }),
-            )
-        })?;
-    Ok(NewArtifact {
-        id: Uuid::now_v7().to_string(),
-        release_id: release_id.to_owned(),
-        file_id: file.id,
-        name: validate_artifact_name(&input.name)?,
-        kind: validate_artifact_kind(&input.kind)?,
-        size_bytes: file.size_bytes,
-        sha256: file.sha256,
-        signature: normalize_signature(input.signature.as_deref()),
-        sort_order: input.sort_order.unwrap_or(fallback_sort),
-        now,
-    })
+    let name = validate_artifact_name(&input.name)?;
+    let kind = validate_artifact_kind(&input.kind)?;
+    let file_id = input
+        .file_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let url = input
+        .url
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+
+    match (file_id, url) {
+        (Some(_), Some(_)) => Err(ApiError::validation_details(
+            "制品只能指定上传文件(file_id)或外部链接(url)之一",
+            json!({ "field": "url" }),
+        )),
+        (None, None) => Err(ApiError::validation_details(
+            "制品必须指定上传文件(file_id)或外部链接(url)",
+            json!({ "field": "file_id" }),
+        )),
+        (Some(file_id), None) => {
+            let file = repo::files::get_file(db, file_id)
+                .await
+                .map_err(ApiError::from_db)?
+                .ok_or_else(|| {
+                    ApiError::validation_details(
+                        "制品引用的文件不存在",
+                        json!({ "field": "file_id", "file_id": file_id }),
+                    )
+                })?;
+            Ok(NewArtifact {
+                id: Uuid::now_v7().to_string(),
+                release_id: release_id.to_owned(),
+                file_id: Some(file.id),
+                external_url: None,
+                name,
+                kind,
+                size_bytes: file.size_bytes,
+                sha256: file.sha256,
+                signature: normalize_signature(input.signature.as_deref()),
+                sort_order: input.sort_order.unwrap_or(fallback_sort),
+                now,
+            })
+        }
+        (None, Some(url)) => {
+            let external_url = validate_external_url(url)?;
+            let sha256 = normalize_artifact_sha256(input.sha256.as_deref())?;
+            let size_bytes = input.size_bytes.unwrap_or(0);
+            if size_bytes < 0 {
+                return Err(ApiError::validation_details(
+                    "文件大小不能为负数",
+                    json!({ "field": "size_bytes" }),
+                ));
+            }
+            Ok(NewArtifact {
+                id: Uuid::now_v7().to_string(),
+                release_id: release_id.to_owned(),
+                file_id: None,
+                external_url: Some(external_url),
+                name,
+                kind,
+                size_bytes,
+                sha256,
+                signature: normalize_signature(input.signature.as_deref()),
+                sort_order: input.sort_order.unwrap_or(fallback_sort),
+                now,
+            })
+        }
+    }
 }
 
 async fn list_releases(
@@ -575,10 +683,13 @@ async fn add_artifact(
     let now = now_ms();
     let input = ArtifactInput {
         file_id: body.file_id,
+        url: body.url,
         name: body.name,
         kind: body.kind,
         signature: body.signature,
         sort_order: body.sort_order,
+        sha256: body.sha256,
+        size_bytes: body.size_bytes,
     };
     let artifact = build_new_artifact(&mut db, &release_id, &input, 0, now).await?;
     let mut tx = state.db.begin().await.map_err(ApiError::from_db)?;
@@ -593,7 +704,11 @@ async fn add_artifact(
             "release",
             Some(release_id),
             format!("添加制品：{}", created.name),
-            Some(json!({ "release_id": created.release_id, "file_id": created.file_id })),
+            Some(json!({
+                "release_id": created.release_id,
+                "file_id": created.file_id,
+                "external_url": created.external_url
+            })),
             now,
         ),
     )

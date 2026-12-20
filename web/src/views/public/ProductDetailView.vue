@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
+import ProductCard from '../../components/ProductCard.vue'
 import {
   fetchProductDetail,
   fetchProductReleases,
@@ -257,10 +258,29 @@ const typeLabels: Record<string, string> = {
         ></div>
       </section>
 
+      <section v-if="product.related_products.length" class="detail-section">
+        <div class="detail-section__head">
+          <div>
+            <div class="eyebrow">02 — Related</div>
+            <h2>关联产品</h2>
+          </div>
+          <span class="detail-section__count">{{ product.related_products.length }} 个关联</span>
+        </div>
+        <div class="related-grid">
+          <ProductCard
+            v-for="related in product.related_products"
+            :key="related.id"
+            :product="related"
+          />
+        </div>
+      </section>
+
       <section class="detail-section">
         <div class="detail-section__head">
           <div>
-            <div class="eyebrow">02 — Releases</div>
+            <div class="eyebrow">
+              {{ product.related_products.length ? '03' : '02' }} — Releases
+            </div>
             <h2>版本与下载</h2>
           </div>
           <span v-if="releases.length" class="detail-section__count">{{ releases.length }} 个版本</span>
@@ -318,13 +338,30 @@ const typeLabels: Record<string, string> = {
                   </svg>
                 </span>
                 <div class="artifact-info">
-                  <span class="artifact-name">{{ artifact.name }}</span>
+                  <span class="artifact-name">
+                    {{ artifact.name }}
+                    <span v-if="artifact.is_external" class="artifact-badge">外链</span>
+                  </span>
                   <span class="artifact-meta">
-                    {{ formatBytes(artifact.size_bytes) }} · SHA-256 {{ artifact.sha256.slice(0, 10) }}…
+                    <template v-if="artifact.is_external">
+                      {{ artifact.size_bytes > 0 ? formatBytes(artifact.size_bytes) : '外部链接' }}
+                    </template>
+                    <template v-else>{{ formatBytes(artifact.size_bytes) }}</template>
+                    · SHA-256
+                    {{ artifact.sha256 ? `${artifact.sha256.slice(0, 10)}…` : '未提供' }}
                   </span>
                 </div>
-                <span class="artifact-count">↓ {{ formatCount(artifact.download_count) }}</span>
-                <a :href="artifact.download_url" class="btn btn--accent artifact-download">下载</a>
+                <span v-if="!artifact.is_external" class="artifact-count">
+                  ↓ {{ formatCount(artifact.download_count) }}
+                </span>
+                <a
+                  :href="artifact.download_url"
+                  :target="artifact.is_external ? '_blank' : undefined"
+                  :rel="artifact.is_external ? 'noopener noreferrer' : undefined"
+                  class="btn btn--accent artifact-download"
+                >
+                  下载
+                </a>
               </li>
             </ul>
           </article>
@@ -598,6 +635,12 @@ const typeLabels: Record<string, string> = {
   background: rgba(6, 14, 34, 0.46);
 }
 
+.related-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 16px;
+}
+
 .release-notes {
   margin-top: 10px;
   color: var(--color-ink-muted);
@@ -770,10 +813,25 @@ const typeLabels: Record<string, string> = {
 }
 
 .artifact-name {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
   font-family: var(--font-mono);
   font-size: 13px;
   color: #cdefff;
   word-break: break-all;
+}
+
+.artifact-badge {
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(251, 191, 36, 0.3);
+  background: rgba(251, 191, 36, 0.1);
+  color: #fcd34d;
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
 .artifact-meta {

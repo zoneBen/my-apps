@@ -35,6 +35,7 @@ import { RouterLink, RouterView } from 'vue-router'
 
         <nav class="site-nav" aria-label="主导航">
           <RouterLink to="/products" class="site-nav__link">产品列表</RouterLink>
+          <RouterLink to="/tutorials" class="site-nav__link">教程</RouterLink>
           <RouterLink to="/admin" class="site-nav__admin">
             管理后台
             <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -61,7 +62,10 @@ import { RouterLink, RouterView } from 'vue-router'
           <span class="site-footer__dot" aria-hidden="true"></span>
           <span>AppHub — 软件资产与版本分发平台</span>
         </div>
-        <span class="eyebrow">Firmware · Image · APP · PC · CLI</span>
+        <div class="site-footer__links">
+          <RouterLink to="/tutorials">接入教程</RouterLink>
+          <span class="eyebrow">Firmware · Image · APP · PC · CLI</span>
+        </div>
       </div>
     </footer>
   </div>

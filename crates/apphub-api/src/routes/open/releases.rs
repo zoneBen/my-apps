@@ -449,7 +449,11 @@ async fn add_artifact(
             "release",
             Some(release_id.clone()),
             format!("Open API 为发布添加制品：{}", created.name),
-            Some(json!({ "release_id": release_id, "file_id": created.file_id })),
+            Some(json!({
+                "release_id": release_id,
+                "file_id": created.file_id,
+                "external_url": created.external_url
+            })),
             now,
         ),
     )

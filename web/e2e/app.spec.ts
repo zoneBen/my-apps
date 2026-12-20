@@ -311,3 +311,132 @@ test('admin creates, edits and deletes product categories; product form and publ
   await confirmMessageBox(page)
   await expect(page.locator('.el-table')).not.toContainText('开发工具')
 })
+
+test('admin links related products and external artifact links; home exposes tutorials', async ({
+  page,
+}) => {
+  await loginAdmin(page)
+
+  const meResp = await page.request.get('/api/v1/admin/auth/me')
+  expect(meResp.ok()).toBeTruthy()
+  const csrf = (await meResp.json()).data.csrf_token as string
+  const authHeaders = { 'x-csrf-token': csrf }
+
+  async function createProduct(slug: string, name: string, type: string): Promise<string> {
+    const resp = await page.request.post('/api/v1/admin/products', {
+      headers: authHeaders,
+      data: { slug, name, type, summary: '关联与链接制品测试', description_md: '' },
+    })
+    expect(resp.ok()).toBeTruthy()
+    return (await resp.json()).data.id as string
+  }
+
+  const firmwareId = await createProduct('rel-fw', '关联固件', 'firmware')
+  const imageId = await createProduct('rel-image', '关联镜像', 'image')
+
+  // Create a release draft for the image product via UI.
+  await page.goto(`/admin/products/${imageId}/releases`)
+  await page.getByRole('button', { name: '新建发布草稿' }).click()
+  const createDialog = page.locator('.el-dialog', { hasText: '新建发布草稿' })
+  await createDialog.waitFor()
+  await createDialog.locator('input[placeholder="如 1.2.0 或 1.2.0-beta.1"]').fill('1.0.0')
+  await createDialog.getByRole('button', { name: '创建草稿' }).click()
+  await expect(createDialog).toBeHidden()
+
+  // Add an external link artifact through the dialog.
+  await page.getByRole('button', { name: '添加链接制品' }).click()
+  const linkDialog = page.locator('.el-dialog', { hasText: '添加链接制品' })
+  await linkDialog.waitFor()
+  await linkDialog.locator('input[placeholder="如：fw-1.3.0.bin"]').fill('image-1.0.0.img')
+  await linkDialog
+    .locator('input[placeholder="https://downloads.example.com/fw-1.3.0.bin"]')
+    .fill('https://downloads.example.com/image-1.0.0.img')
+  await linkDialog.getByRole('button', { name: '添加', exact: true }).click()
+  await expect(linkDialog).toBeHidden()
+
+  const artifactTable = page.locator('.el-table').filter({ hasText: '文件名' })
+  await expect(artifactTable).toContainText('image-1.0.0.img')
+  await expect(artifactTable).toContainText('外链')
+
+  // Publish release and product.
+  await page.getByRole('button', { name: '发布版本' }).click()
+  await confirmMessageBox(page)
+  await expect(page.locator('.detail-head')).toContainText('已发布')
+  const publishResp = await page.request.post(`/api/v1/admin/products/${imageId}/publish`, {
+    headers: authHeaders,
+  })
+  expect(publishResp.ok()).toBeTruthy()
+
+  // Edit the firmware product and select the image product as related.
+  await page.goto(`/admin/products/${firmwareId}/edit`)
+  await page.locator('.related-select').click()
+  await page.getByRole('option', { name: /关联镜像/ }).click()
+  await page.keyboard.press('Escape')
+  await Promise.all([
+    page.waitForResponse(
+      (resp) =>
+        resp.url().includes(`/api/v1/admin/products/${firmwareId}`) &&
+        resp.request().method() === 'PUT',
+    ),
+    page.getByRole('button', { name: '保存修改' }).first().click(),
+  ])
+
+  // Publish the firmware product with a link release so the public detail is visible.
+  const fwChannelsResp = await page.request.get(`/api/v1/admin/products/${firmwareId}/channels`)
+  expect(fwChannelsResp.ok()).toBeTruthy()
+  const fwChannelId = (await fwChannelsResp.json()).data.items[0].id as string
+  const fwReleaseResp = await page.request.post(`/api/v1/admin/products/${firmwareId}/releases`, {
+    headers: authHeaders,
+    data: {
+      channel_id: fwChannelId,
+      version: '1.0.0',
+      platform: 'firmware',
+      arch: 'arm64',
+      title: '1.0.0',
+      artifacts: [
+        {
+          url: 'https://downloads.example.com/fw-1.0.0.bin',
+          name: 'fw-1.0.0.bin',
+          kind: 'firmware',
+        },
+      ],
+    },
+  })
+  expect(fwReleaseResp.ok()).toBeTruthy()
+  const fwReleaseId = (await fwReleaseResp.json()).data.id as string
+  const fwPublishReleaseResp = await page.request.post(
+    `/api/v1/admin/releases/${fwReleaseId}/publish`,
+    { headers: authHeaders },
+  )
+  expect(fwPublishReleaseResp.ok()).toBeTruthy()
+  const fwPublishResp = await page.request.post(
+    `/api/v1/admin/products/${firmwareId}/publish`,
+    { headers: authHeaders },
+  )
+  expect(fwPublishResp.ok()).toBeTruthy()
+
+  // Public firmware detail shows the related product.
+  await page.goto('/products/rel-fw', { waitUntil: 'networkidle' })
+  await expect(page.locator('.related-grid')).toContainText('关联镜像')
+
+  // Public image detail exposes the external link artifact.
+  await page.goto('/products/rel-image', { waitUntil: 'networkidle' })
+  const downloadLink = page.locator('.artifact-list a', { hasText: '下载' })
+  await expect(downloadLink).toHaveAttribute(
+    'href',
+    'https://downloads.example.com/image-1.0.0.img',
+  )
+  await expect(downloadLink).toHaveAttribute('target', '_blank')
+
+  // Home page links to the tutorial page with AI and client integration guides.
+  await page.goto('/', { waitUntil: 'networkidle' })
+  await page.getByRole('link', { name: '教程', exact: true }).first().click()
+  await page.waitForURL(/\/tutorials$/)
+  await expect(page.locator('h1')).toHaveText('接入教程')
+  await expect(page.getByText('AI 助手发布流程').first()).toBeVisible()
+  await expect(page.getByText('软件接入流程').first()).toBeVisible()
+  await expect(page.getByText('心跳规范').first()).toBeVisible()
+  await expect(page.getByText('卸载上报规范').first()).toBeVisible()
+  await expect(page.getByText('开屏广告规范').first()).toBeVisible()
+  await expect(page.getByText('安全通知规范').first()).toBeVisible()
+})

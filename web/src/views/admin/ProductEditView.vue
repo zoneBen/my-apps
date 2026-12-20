@@ -19,7 +19,9 @@ import {
   createProduct,
   getProduct,
   listCategories,
+  listProducts,
   updateProduct,
+  type AdminProductListItem,
   type Category,
   type FileDto,
   type MediaInput,
@@ -43,6 +45,7 @@ const loading = ref(false)
 const saving = ref(false)
 const errorText = ref('')
 const categories = ref<Category[]>([])
+const productOptions = ref<AdminProductListItem[]>([])
 const status = ref('draft')
 const coverUrl = ref<string | null>(null)
 const mediaList = ref<EditableMedia[]>([])
@@ -58,8 +61,20 @@ const form = reactive({
   featured: false,
   featured_rank: 0,
   cover_file_id: null as string | null,
+  relatedProductIds: [] as string[],
 })
 
+const relatedCandidates = computed(() =>
+  productOptions.value.filter((item) => item.id !== productId.value),
+)
+
+const typeLabels: Record<string, string> = {
+  firmware: '固件',
+  image: '镜像',
+  app: '手机 APP',
+  pc: 'PC 程序',
+  cli: 'CLI 程序',
+}
 const statusLabels: Record<string, string> = {
   draft: '草稿',
   published: '已发布',
@@ -82,6 +97,7 @@ function resetForm(): void {
   form.featured = false
   form.featured_rank = 0
   form.cover_file_id = null
+  form.relatedProductIds = []
   coverUrl.value = null
   mediaList.value = []
   status.value = 'draft'
@@ -91,6 +107,15 @@ function resetForm(): void {
 async function loadCategories(): Promise<void> {
   try {
     categories.value = await listCategories()
+  } catch (error: unknown) {
+    ElMessage.error(getErrorMessage(error))
+  }
+}
+
+async function loadProductOptions(): Promise<void> {
+  try {
+    const result = await listProducts({ page: 1, page_size: 100 })
+    productOptions.value = result.items
   } catch (error: unknown) {
     ElMessage.error(getErrorMessage(error))
   }
@@ -115,6 +140,7 @@ async function loadProduct(): Promise<void> {
     form.featured = product.featured
     form.featured_rank = product.featured_rank
     form.cover_file_id = product.cover_file_id
+    form.relatedProductIds = product.related_products.map((item) => item.id)
     coverUrl.value = product.cover_url
     status.value = product.status
     mediaList.value = product.media.map((item) => ({
@@ -132,11 +158,12 @@ async function loadProduct(): Promise<void> {
 }
 
 onMounted(async () => {
-  await loadCategories()
+  await Promise.all([loadCategories(), loadProductOptions()])
   await loadProduct()
 })
 
 watch(productId, () => {
+  void loadProductOptions()
   void loadProduct()
 })
 
@@ -204,6 +231,7 @@ async function save(): Promise<void> {
       featured_rank: form.featured_rank ?? 0,
       cover_file_id: form.cover_file_id,
       media,
+      related_product_ids: [...form.relatedProductIds],
     }
     if (isNew.value) {
       const created = await createProduct({ ...payload, slug: form.slug.trim() })
@@ -335,6 +363,47 @@ async function save(): Promise<void> {
         </section>
 
         <section class="panel-card">
+          <div class="panel-head">
+            <div>
+              <h3>关联产品</h3>
+              <p class="muted panel-desc">
+                可多选关联产品，例如固件关联镜像、镜像关联多个刷机工具；关联关系双向生效，并展示在公开详情页。
+              </p>
+            </div>
+            <span v-if="form.relatedProductIds.length" class="related-count">
+              已选 {{ form.relatedProductIds.length }} 个
+            </span>
+          </div>
+          <ElSelect
+            v-model="form.relatedProductIds"
+            class="related-select"
+            multiple
+            filterable
+            clearable
+            collapse-tags
+            collapse-tags-tooltip
+            :max-collapse-tags="3"
+            placeholder="选择关联产品（可多选）"
+            no-data-text="暂无可关联的其他产品"
+            style="width: 100%"
+          >
+            <ElOption
+              v-for="item in relatedCandidates"
+              :key="item.id"
+              :label="`${item.name}（${typeLabels[item.type] ?? item.type}）`"
+              :value="item.id"
+            >
+              <div class="related-option">
+                <span>{{ item.name }}</span>
+                <span class="related-option__meta">
+                  {{ typeLabels[item.type] ?? item.type }} · {{ statusLabels[item.status] ?? item.status }}
+                </span>
+              </div>
+            </ElOption>
+          </ElSelect>
+        </section>
+
+        <section class="panel-card">
           <h3>封面与图库</h3>
           <div class="cover-row">
             <div class="cover-preview">
@@ -415,6 +484,49 @@ async function save(): Promise<void> {
 
 .field-link:hover {
   color: #a5f3fc;
+}
+
+.panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.panel-head h3 {
+  margin: 0 0 4px;
+}
+
+.panel-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.related-count {
+  flex-shrink: 0;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(34, 211, 238, 0.24);
+  background: rgba(34, 211, 238, 0.08);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: #8eedfa;
+  white-space: nowrap;
+}
+
+.related-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.related-option__meta {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--color-ink-muted);
 }
 
 .edit-header {

@@ -114,6 +114,7 @@ pub struct ProductDetailDto {
     pub description_md: String,
     pub gallery: Vec<GalleryItemDto>,
     pub releases_summary: Vec<ReleaseSummaryDto>,
+    pub related_products: Vec<ProductCardDto>,
     pub liked: bool,
     pub created_at: i64,
     pub updated_at: i64,
@@ -150,11 +151,19 @@ pub async fn public_product_detail(
             published_at: summary.published_at,
         })
         .collect();
+    let related = repo::products::list_published_related_products(db, &product.id)
+        .await
+        .map_err(ApiError::from_db)?;
+    let mut related_products = Vec::with_capacity(related.len());
+    for item in &related {
+        related_products.push(public_product_card(db, item).await?);
+    }
     Ok(ProductDetailDto {
         card,
         description_md: product.description_md.clone(),
         gallery,
         releases_summary,
+        related_products,
         liked,
         created_at: product.created_at,
         updated_at: product.updated_at,
@@ -237,6 +246,16 @@ impl From<&ProductMedia> for AdminMediaDto {
 }
 
 #[derive(Debug, Serialize)]
+pub struct RelatedProductRef {
+    pub id: String,
+    pub slug: String,
+    pub name: String,
+    #[serde(rename = "type")]
+    pub product_type: String,
+    pub status: String,
+}
+
+#[derive(Debug, Serialize)]
 pub struct AdminProductDto {
     pub id: String,
     pub slug: String,
@@ -268,6 +287,7 @@ pub struct AdminProductDto {
     pub updated_at: i64,
     pub tags: Vec<String>,
     pub media: Vec<AdminMediaDto>,
+    pub related_products: Vec<RelatedProductRef>,
 }
 
 pub async fn admin_product_detail(
@@ -281,6 +301,19 @@ pub async fn admin_product_detail(
     let media = repo::products::list_product_media(db, &product.id)
         .await
         .map_err(ApiError::from_db)?;
+    let related = repo::products::list_related_products(db, &product.id)
+        .await
+        .map_err(ApiError::from_db)?;
+    let related_products = related
+        .iter()
+        .map(|item| RelatedProductRef {
+            id: item.id.clone(),
+            slug: item.slug.clone(),
+            name: item.name.clone(),
+            product_type: item.product_type.clone(),
+            status: item.status.clone(),
+        })
+        .collect();
     Ok(AdminProductDto {
         id: product.id.clone(),
         slug: product.slug.clone(),
@@ -311,5 +344,6 @@ pub async fn admin_product_detail(
         updated_at: product.updated_at,
         tags,
         media: media.iter().map(AdminMediaDto::from).collect(),
+        related_products,
     })
 }

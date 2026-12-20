@@ -1270,3 +1270,346 @@ async fn category_management_validation_update_delete_and_product_unlink_flow() 
     .await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn related_products_and_external_artifact_links_flow() {
+    let TestApp { app, _dir } = test_app().await;
+    let auth = login(&app, ADMIN_USER, ADMIN_PASSWORD).await;
+
+    // Create three products.
+    let mut product_ids = Vec::new();
+    for (slug, name) in [
+        ("rel-a", "关联产品 A"),
+        ("rel-b", "关联产品 B"),
+        ("rel-c", "关联产品 C"),
+    ] {
+        let response = send_json(
+            &app,
+            Method::POST,
+            "/api/v1/admin/products",
+            Some(&auth.cookie),
+            Some(&auth.csrf),
+            Some(json!({
+                "slug": slug,
+                "name": name,
+                "type": "firmware",
+                "summary": "关联测试",
+                "description_md": ""
+            })),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = body_json(response).await;
+        product_ids.push(body["data"]["id"].as_str().expect("product id").to_owned());
+    }
+    let (a_id, b_id, c_id) = (
+        product_ids[0].clone(),
+        product_ids[1].clone(),
+        product_ids[2].clone(),
+    );
+
+    // Update A with duplicate B -> deduplicated, relation is symmetric.
+    let response = send_json(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/admin/products/{a_id}"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({
+            "name": "关联产品 A",
+            "type": "firmware",
+            "related_product_ids": [b_id.clone(), b_id.clone()]
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let updated = body_json(response).await;
+    let related = updated["data"]["related_products"]
+        .as_array()
+        .expect("related");
+    assert_eq!(related.len(), 1);
+    assert_eq!(related[0]["id"], b_id);
+
+    let response = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/v1/admin/products/{b_id}"),
+        Some(&auth.cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let b_body = body_json(response).await;
+    assert_eq!(b_body["data"]["related_products"][0]["id"], a_id);
+
+    // Self relation and unknown product are rejected.
+    let response = send_json(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/admin/products/{a_id}"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({
+            "name": "关联产品 A",
+            "type": "firmware",
+            "related_product_ids": [a_id.clone()]
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let response = send_json(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/admin/products/{a_id}"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({
+            "name": "关联产品 A",
+            "type": "firmware",
+            "related_product_ids": ["missing-product"]
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Replacing relations updates both sides; clearing removes them completely.
+    let response = send_json(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/admin/products/{a_id}"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({
+            "name": "关联产品 A",
+            "type": "firmware",
+            "related_product_ids": [c_id.clone()]
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let updated = body_json(response).await;
+    assert_eq!(updated["data"]["related_products"][0]["id"], c_id);
+    let response = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/v1/admin/products/{b_id}"),
+        Some(&auth.cookie),
+        None,
+        None,
+    )
+    .await;
+    let b_body = body_json(response).await;
+    assert_eq!(
+        b_body["data"]["related_products"].as_array().map(Vec::len),
+        Some(0)
+    );
+    let response = send_json(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/admin/products/{a_id}"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({
+            "name": "关联产品 A",
+            "type": "firmware",
+            "related_product_ids": []
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/v1/admin/products/{c_id}"),
+        Some(&auth.cookie),
+        None,
+        None,
+    )
+    .await;
+    let c_body = body_json(response).await;
+    assert_eq!(
+        c_body["data"]["related_products"].as_array().map(Vec::len),
+        Some(0)
+    );
+
+    // Create product for external link artifact tests.
+    let response = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/admin/products",
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({
+            "slug": "link-fw",
+            "name": "外链固件",
+            "type": "firmware",
+            "summary": "外链制品测试",
+            "description_md": ""
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let created = body_json(response).await;
+    let product_id = created["data"]["id"].as_str().expect("id").to_owned();
+    let app_key = created["data"]["app_key"]
+        .as_str()
+        .expect("app key")
+        .to_owned();
+
+    let response = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/v1/admin/products/{product_id}/channels"),
+        Some(&auth.cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let channels = body_json(response).await;
+    let channel_id = channels["data"]["items"][0]["id"]
+        .as_str()
+        .expect("channel id")
+        .to_owned();
+
+    let sha = "A".repeat(64);
+    let external_url = "https://downloads.example.com/fw-1.0.0.bin";
+    let response = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/v1/admin/products/{product_id}/releases"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({
+            "channel_id": channel_id,
+            "version": "1.0.0",
+            "platform": "firmware",
+            "arch": "arm64",
+            "title": "外链版本",
+            "artifacts": [{
+                "url": external_url,
+                "name": "fw-1.0.0.bin",
+                "kind": "firmware",
+                "sha256": sha,
+                "size_bytes": 12345
+            }]
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let release = body_json(response).await;
+    let release_id = release["data"]["id"]
+        .as_str()
+        .expect("release id")
+        .to_owned();
+    let artifact = &release["data"]["artifacts"][0];
+    assert_eq!(artifact["is_external"], true);
+    assert_eq!(artifact["external_url"], external_url);
+    assert!(artifact["file_id"].is_null());
+    assert_eq!(artifact["file_url"], external_url);
+    assert_eq!(artifact["sha256"], "a".repeat(64));
+    assert_eq!(artifact["size_bytes"], 12345);
+
+    // Invalid artifact sources are rejected.
+    for payload in [
+        json!({ "name": "bad", "kind": "firmware" }),
+        json!({ "file_id": "x", "url": external_url, "name": "bad", "kind": "firmware" }),
+        json!({ "url": "ftp://example.com/a", "name": "bad", "kind": "firmware" }),
+        json!({ "url": external_url, "name": "bad", "kind": "firmware", "sha256": "xyz" }),
+        json!({ "url": external_url, "name": "bad", "kind": "firmware", "size_bytes": -1 }),
+    ] {
+        let response = send_json(
+            &app,
+            Method::POST,
+            &format!("/api/v1/admin/releases/{release_id}/artifacts"),
+            Some(&auth.cookie),
+            Some(&auth.csrf),
+            Some(payload),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    // Add another external link artifact without checksum/size.
+    let response = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/v1/admin/releases/{release_id}/artifacts"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({
+            "url": "https://cdn.example.com/checksums.txt",
+            "name": "checksums.txt",
+            "kind": "checksum"
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let second_artifact = body_json(response).await;
+    assert_eq!(second_artifact["data"]["is_external"], true);
+    assert_eq!(second_artifact["data"]["size_bytes"], 0);
+    assert_eq!(second_artifact["data"]["sha256"], "");
+
+    // Publish release and product, then public + client endpoints point to the external URL.
+    let response = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/v1/admin/releases/{release_id}/publish"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = send_json(
+        &app,
+        Method::POST,
+        &format!("/api/v1/admin/products/{product_id}/publish"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = send_json(
+        &app,
+        Method::GET,
+        "/api/v1/public/products/link-fw/releases",
+        None,
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let public_releases = body_json(response).await;
+    let public_artifact = &public_releases["data"]["items"][0]["artifacts"][0];
+    assert_eq!(public_artifact["is_external"], true);
+    assert_eq!(public_artifact["download_url"], external_url);
+
+    let update_request = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/client/updates/check")
+        .header("host", "localhost")
+        .header("x-app-key", app_key.as_str())
+        .header("x-device-id", "device-link-0001")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "current_version": "0.9.0",
+                "platform": "firmware",
+                "arch": "arm64"
+            })
+            .to_string(),
+        ))
+        .expect("request");
+    let response = app.clone().oneshot(update_request).await.expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    let update = body_json(response).await;
+    assert_eq!(update["data"]["update_available"], true);
+    assert_eq!(
+        update["data"]["release"]["artifacts"][0]["download_url"],
+        external_url
+    );
+}

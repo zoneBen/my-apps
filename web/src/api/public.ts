@@ -48,6 +48,7 @@ export interface PublicProductDetail extends ProductCard {
   description_md: string
   gallery: GalleryItem[]
   releases_summary: ReleaseSummary[]
+  related_products: ProductCard[]
   liked?: boolean
   created_at: number
   updated_at: number
@@ -77,6 +78,7 @@ export interface PublicArtifact {
   sha256: string
   signature: string | null
   download_count: number
+  is_external: boolean
   download_url: string
 }
 

@@ -317,6 +317,7 @@ pub struct PublicArtifactDto {
     pub sha256: String,
     pub signature: Option<String>,
     pub download_count: i64,
+    pub is_external: bool,
     pub download_url: String,
 }
 
@@ -381,15 +382,28 @@ async fn product_releases(
             published_at: release.published_at,
             artifacts: artifacts
                 .into_iter()
-                .map(|artifact| PublicArtifactDto {
-                    download_url: format!("/api/v1/public/files/{}?download=1", artifact.file_id),
-                    id: artifact.id,
-                    name: artifact.name,
-                    kind: artifact.kind,
-                    size_bytes: artifact.size_bytes,
-                    sha256: artifact.sha256,
-                    signature: artifact.signature,
-                    download_count: artifact.download_count,
+                .map(|artifact| {
+                    let (download_url, is_external) = match artifact.external_url.as_deref() {
+                        Some(url) => (url.to_owned(), true),
+                        None => (
+                            format!(
+                                "/api/v1/public/files/{}?download=1",
+                                artifact.file_id.as_deref().unwrap_or_default()
+                            ),
+                            false,
+                        ),
+                    };
+                    PublicArtifactDto {
+                        download_url,
+                        is_external,
+                        id: artifact.id,
+                        name: artifact.name,
+                        kind: artifact.kind,
+                        size_bytes: artifact.size_bytes,
+                        sha256: artifact.sha256,
+                        signature: artifact.signature,
+                        download_count: artifact.download_count,
+                    }
                 })
                 .collect(),
         });

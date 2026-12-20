@@ -17,6 +17,7 @@
 erDiagram
   products ||--o{ product_media : has
   products ||--o{ product_tags : has
+  products ||--o{ product_relations : "related to"
   products ||--o{ channels : has
   products ||--o{ releases : has
   products ||--o{ devices : has
@@ -36,7 +37,9 @@ erDiagram
   admin_users ||--o{ admin_sessions : owns
 ```
 
-说明：`release_artifacts`、`product_media`、`splash_ads` 通过 `file_id` 引用 `files`；同一文件可被多处引用，删除文件前需检查引用（或由孤儿清理任务处理）。
+说明：`release_artifacts`（上传文件制品）、`product_media`、`splash_ads` 通过 `file_id` 引用 `files`，外部链接制品使用 `external_url`；同一文件可被多处引用，删除文件前需检查引用（或由孤儿清理任务处理）。
+
+**产品关联（`product_relations`）**：产品之间为多对多对称关联（例如固件关联镜像、镜像关联多个刷机工具）。表结构为 `(product_id, related_product_id, created_at)` 复合主键，并约束 `product_id <> related_product_id`；写入时双向各存一行，更新某产品的关联时清除所有涉及它的双向关系后重建。管理端返回全部关联产品，公开详情仅返回状态为 `published` 的关联产品。
 
 ## 3. 类型约定
 
@@ -239,14 +242,15 @@ SQLite 连接初始化（每次建连）：`PRAGMA journal_mode = WAL`、`PRAGMA
 |---|---|---|
 | id | TEXT | PK |
 | release_id | TEXT | NOT NULL, FK → releases(id) ON DELETE CASCADE |
-| file_id | TEXT | NOT NULL, FK → files(id) ON DELETE RESTRICT |
+| file_id | TEXT | NULL，FK → files(id) ON DELETE RESTRICT；与 `external_url` 二选一 |
+| external_url | TEXT | NULL，外部 http/https 制品链接；与 `file_id` 二选一（CHECK 保证至少一项非空） |
 | name | TEXT | NOT NULL，下载展示文件名（如 `fw-1.2.0.bin`） |
 | kind | TEXT | NOT NULL，CHECK IN ('installer','firmware','image','archive','checksum','signature','other') |
-| size_bytes | BIGINT | NOT NULL，冗余自 files 便于展示 |
-| sha256 | TEXT | NOT NULL，冗余自 files |
+| size_bytes | BIGINT | NOT NULL，上传文件冗余自 files（外部链接可由管理员填写，默认 0） |
+| sha256 | TEXT | NOT NULL，上传文件冗余自 files（外部链接可选填写 64 位十六进制，默认空串） |
 | signature | TEXT | NULL，可选 Ed25519 签名（如 `ed25519:<base64>`，对 sha256 摘要签名） |
 | sort_order | INTEGER | NOT NULL DEFAULT 0 |
-| download_count | BIGINT | NOT NULL DEFAULT 0，CHECK ≥ 0 |
+| download_count | BIGINT | NOT NULL DEFAULT 0，CHECK ≥ 0（外部链接下载不经本站计数） |
 | created_at / updated_at | BIGINT | NOT NULL |
 
 索引：`(release_id, sort_order)`、`(file_id)`。发布时同一 release 下的制品文件置为 `public`。每个发布至少允许 0 个制品存在（草稿阶段），**发布时要求至少 1 个制品**（校验层强制执行）。

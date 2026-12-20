@@ -30,7 +30,8 @@ fn map_artifact(row: DbRow) -> Result<ReleaseArtifact, DbError> {
     Ok(ReleaseArtifact {
         id: row.string("id")?,
         release_id: row.string("release_id")?,
-        file_id: row.string("file_id")?,
+        file_id: row.opt_string("file_id")?,
+        external_url: row.opt_string("external_url")?,
         name: row.string("name")?,
         kind: row.string("kind")?,
         size_bytes: row.i64("size_bytes")?,
@@ -194,13 +195,14 @@ pub async fn add_artifact<E: DbAccess + ?Sized>(
 ) -> Result<ReleaseArtifact, DbError> {
     exec.execute(
         "INSERT INTO release_artifacts \
-         (id, release_id, file_id, name, kind, size_bytes, sha256, signature, sort_order, \
-          created_at, updated_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         (id, release_id, file_id, external_url, name, kind, size_bytes, sha256, signature, \
+          sort_order, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         &[
             DbValue::text(&new.id),
             DbValue::text(&new.release_id),
-            DbValue::text(&new.file_id),
+            DbValue::text_opt(new.file_id.clone()),
+            DbValue::text_opt(new.external_url.clone()),
             DbValue::text(&new.name),
             DbValue::text(&new.kind),
             DbValue::int(new.size_bytes),
@@ -216,6 +218,7 @@ pub async fn add_artifact<E: DbAccess + ?Sized>(
         id: new.id.clone(),
         release_id: new.release_id.clone(),
         file_id: new.file_id.clone(),
+        external_url: new.external_url.clone(),
         name: new.name.clone(),
         kind: new.kind.clone(),
         size_bytes: new.size_bytes,
@@ -234,8 +237,8 @@ pub async fn list_artifacts<E: DbAccess + ?Sized>(
 ) -> Result<Vec<ReleaseArtifact>, DbError> {
     let rows = exec
         .fetch_all(
-            "SELECT id, release_id, file_id, name, kind, size_bytes, sha256, signature, \
-             sort_order, download_count, created_at, updated_at FROM release_artifacts \
+            "SELECT id, release_id, file_id, external_url, name, kind, size_bytes, sha256, \
+             signature, sort_order, download_count, created_at, updated_at FROM release_artifacts \
              WHERE release_id = ? ORDER BY sort_order ASC, created_at ASC, id ASC",
             &[DbValue::text(release_id)],
         )
@@ -249,8 +252,8 @@ pub async fn get_artifact<E: DbAccess + ?Sized>(
 ) -> Result<Option<ReleaseArtifact>, DbError> {
     let row = exec
         .fetch_optional(
-            "SELECT id, release_id, file_id, name, kind, size_bytes, sha256, signature, \
-             sort_order, download_count, created_at, updated_at FROM release_artifacts \
+            "SELECT id, release_id, file_id, external_url, name, kind, size_bytes, sha256, \
+             signature, sort_order, download_count, created_at, updated_at FROM release_artifacts \
              WHERE id = ?",
             &[DbValue::text(id)],
         )
@@ -305,7 +308,7 @@ pub async fn artifact_file_ids<E: DbAccess + ?Sized>(
 ) -> Result<Vec<String>, DbError> {
     let rows = exec
         .fetch_all(
-            "SELECT file_id FROM release_artifacts WHERE release_id = ?",
+            "SELECT file_id FROM release_artifacts WHERE release_id = ? AND file_id IS NOT NULL",
             &[DbValue::text(release_id)],
         )
         .await?;
@@ -319,7 +322,7 @@ pub async fn mark_release_artifacts_public<E: DbAccess + ?Sized>(
 ) -> Result<(), DbError> {
     exec.execute(
         "UPDATE files SET visibility = 'public', updated_at = ? \
-         WHERE id IN (SELECT file_id FROM release_artifacts WHERE release_id = ?)",
+         WHERE id IN (SELECT file_id FROM release_artifacts WHERE release_id = ? AND file_id IS NOT NULL)",
         &[DbValue::int(now), DbValue::text(release_id)],
     )
     .await?;

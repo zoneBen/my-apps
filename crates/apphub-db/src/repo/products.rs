@@ -197,6 +197,75 @@ pub async fn list_product_tags<E: DbAccess + ?Sized>(
     rows.into_iter().map(|row| row.string("tag")).collect()
 }
 
+pub async fn list_related_products<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    product_id: &str,
+) -> Result<Vec<Product>, DbError> {
+    let sql = format!(
+        "SELECT {PRODUCT_COLUMNS} FROM products \
+         WHERE id IN (SELECT related_product_id FROM product_relations WHERE product_id = ?) \
+         ORDER BY name ASC, id ASC"
+    );
+    let rows = exec.fetch_all(&sql, &[DbValue::text(product_id)]).await?;
+    rows.into_iter().map(map_product).collect()
+}
+
+pub async fn list_published_related_products<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    product_id: &str,
+) -> Result<Vec<Product>, DbError> {
+    let sql = format!(
+        "SELECT {PRODUCT_COLUMNS} FROM products \
+         WHERE status = 'published' \
+           AND id IN (SELECT related_product_id FROM product_relations WHERE product_id = ?) \
+         ORDER BY COALESCE(published_at, 0) DESC, name ASC, id ASC"
+    );
+    let rows = exec.fetch_all(&sql, &[DbValue::text(product_id)]).await?;
+    rows.into_iter().map(map_product).collect()
+}
+
+/// Replace all symmetric relations involving `product_id`.
+pub async fn replace_product_relations<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    product_id: &str,
+    related_ids: &[String],
+    now: i64,
+) -> Result<(), DbError> {
+    exec.execute(
+        "DELETE FROM product_relations WHERE product_id = ? OR related_product_id = ?",
+        &[DbValue::text(product_id), DbValue::text(product_id)],
+    )
+    .await?;
+    let mut seen: Vec<&str> = Vec::new();
+    for related_id in related_ids {
+        if related_id == product_id || seen.contains(&related_id.as_str()) {
+            continue;
+        }
+        seen.push(related_id.as_str());
+        exec.execute(
+            "INSERT INTO product_relations (product_id, related_product_id, created_at) \
+             VALUES (?, ?, ?)",
+            &[
+                DbValue::text(product_id),
+                DbValue::text(related_id),
+                DbValue::int(now),
+            ],
+        )
+        .await?;
+        exec.execute(
+            "INSERT INTO product_relations (product_id, related_product_id, created_at) \
+             VALUES (?, ?, ?)",
+            &[
+                DbValue::text(related_id),
+                DbValue::text(product_id),
+                DbValue::int(now),
+            ],
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 fn build_where(filter: &ProductFilter, public_only: bool) -> (String, Vec<DbValue>) {
     let mut conditions: Vec<&str> = Vec::new();
     let mut args: Vec<DbValue> = Vec::new();

@@ -53,6 +53,7 @@ const chartHeights = [38, 56, 44, 72, 60, 88, 76, 52, 94, 68, 80, 58]
               探索全部产品
               <span aria-hidden="true">→</span>
             </RouterLink>
+            <RouterLink to="/tutorials" class="btn btn--ghost btn--lg">查看接入教程</RouterLink>
             <RouterLink to="/admin" class="btn btn--ghost btn--lg">进入管理后台</RouterLink>
           </div>
           <dl class="hero__metrics">

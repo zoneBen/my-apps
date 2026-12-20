@@ -232,14 +232,23 @@ async fn check_update(
         .map_err(ApiError::from_db)?;
     let artifacts = artifacts
         .into_iter()
-        .map(|artifact| ClientArtifactDto {
-            download_url: format!("{}?download=1", public_file_url(&state, &artifact.file_id)),
-            id: artifact.id,
-            name: artifact.name,
-            kind: artifact.kind,
-            size_bytes: artifact.size_bytes,
-            sha256: artifact.sha256,
-            signature: artifact.signature,
+        .map(|artifact| {
+            let download_url = match artifact.external_url.as_deref() {
+                Some(url) => url.to_owned(),
+                None => format!(
+                    "{}?download=1",
+                    public_file_url(&state, artifact.file_id.as_deref().unwrap_or_default())
+                ),
+            };
+            ClientArtifactDto {
+                download_url,
+                id: artifact.id,
+                name: artifact.name,
+                kind: artifact.kind,
+                size_bytes: artifact.size_bytes,
+                sha256: artifact.sha256,
+                signature: artifact.signature,
+            }
         })
         .collect();
 
