@@ -183,6 +183,12 @@ async function archive(row: AdminProductListItem): Promise<void> {
           </ElTag>
         </template>
       </ElTableColumn>
+      <ElTableColumn label="隐藏" width="76" align="center">
+        <template #default="{ row }">
+          <ElTag v-if="row.hidden" size="small" type="info">隐藏</ElTag>
+          <span v-else class="muted">—</span>
+        </template>
+      </ElTableColumn>
       <ElTableColumn label="精选" width="90">
         <template #default="{ row }">
           <ElTag v-if="row.featured" type="warning" size="small">优秀</ElTag>
@@ -203,14 +209,19 @@ async function archive(row: AdminProductListItem): Promise<void> {
         <template #default="{ row }">
           <ElButton size="small" link type="primary" @click="goEdit(row as AdminProductListItem)">编辑</ElButton>
           <ElButton
-            v-if="row.status !== 'archived'"
             size="small"
             link
             type="primary"
             :loading="busyId === row.id"
             @click="togglePublish(row as AdminProductListItem)"
           >
-            {{ row.status === 'published' ? '下架' : '发布' }}
+            {{
+              row.status === 'published'
+                ? '下架'
+                : row.status === 'archived'
+                  ? '重新发布'
+                  : '发布'
+            }}
           </ElButton>
           <ElButton
             v-if="row.status !== 'archived'"

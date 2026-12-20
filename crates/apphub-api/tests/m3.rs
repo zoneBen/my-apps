@@ -74,6 +74,7 @@ async fn create_product_with_channel(
             video_poster_file_id: None,
             featured: false,
             featured_rank: 0,
+            hidden: false,
             app_key: app_key.to_owned(),
             app_secret: format!("as_{app_key}"),
             now,

@@ -252,7 +252,7 @@ curl -sS "$BASE/api/v1/open/metrics/overview?product_id=$PRODUCT_ID" \\
                 </tr>
                 <tr>
                   <td>不提供的能力</td>
-                  <td>Open API 不能删除/归档/上架产品、管理管理员或 API Key、读取审计日志与设备明细、删除已发布版本；这些操作由管理员在后台完成</td>
+                  <td>Open API 不能删除/归档/下架产品、管理管理员或 API Key、读取审计日志与设备明细、删除已发布版本；产品上架需 <code>releases:publish</code> 作用域（见第 8 节），其余操作由管理员在后台完成</td>
                 </tr>
               </tbody>
             </table>
@@ -560,11 +560,17 @@ curl -sS "$BASE/api/v1/open/metrics/overview?product_id=$PRODUCT_ID" \\
           <h3>8. 自动发布、撤回与权限边界</h3>
           <ol class="tut-steps">
             <li>
-              <span class="tut-step-title">使用具备 releases:publish 的 Key</span>
+              <span class="tut-step-title">使用具备 releases:publish 的 Key 发布版本</span>
               创建发布时传 <code>"publish": true</code>，服务端会在同一流程中创建并发布版本（要求至少 1 个制品）；
               或先创建草稿，再调用 <code>POST /api/v1/open/releases/{releaseId}/publish</code>。
               如果 Key 缺少 <code>releases:publish</code>，即使传了 <code>publish: true</code> 也一定返回
               <code>403 FORBIDDEN</code>（不会静默降级为草稿），请显式向管理员申请权限。
+            </li>
+            <li>
+              <span class="tut-step-title">上架产品（草稿 / 已归档产品恢复发布）</span>
+              版本发布后，若产品本身仍为草稿或已归档，调用 <code>POST /api/v1/open/products/{productId}/publish</code>
+              （需要 <code>releases:publish</code>）。上架要求产品至少有封面图或存在已发布版本；已发布产品重复调用会幂等返回当前产品信息；
+              响应为更新后的产品详情（<code>status = "published"</code>）。Open API 仍不提供下架、归档或删除产品接口。
             </li>
             <li>
               <span class="tut-step-title">发布前确认</span>

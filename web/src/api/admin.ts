@@ -4,6 +4,7 @@ export interface Category {
   id: string
   slug: string
   name: string
+  parent_id: string | null
   sort_order: number
 }
 
@@ -34,6 +35,7 @@ export interface AdminProductListItem {
   category_id: string | null
   featured: boolean
   featured_rank: number
+  hidden: boolean
   cover_file_id: string | null
   cover_url: string | null
   app_key: string
@@ -71,6 +73,7 @@ export interface AdminProduct {
   video_poster_url: string | null
   featured: boolean
   featured_rank: number
+  hidden: boolean
   app_key: string
   require_client_signature: boolean
   signing_public_key: string | null
@@ -103,6 +106,7 @@ export interface ProductPayload {
   tags: string[]
   featured: boolean
   featured_rank: number
+  hidden: boolean
   cover_file_id: string | null
   video_file_id?: string | null
   video_poster_file_id?: string | null
@@ -248,7 +252,12 @@ export async function listCategories(): Promise<Category[]> {
   return data.items
 }
 
-export async function createCategory(payload: { slug: string; name: string; sort_order?: number }): Promise<Category> {
+export async function createCategory(payload: {
+  slug: string
+  name: string
+  sort_order?: number
+  parent_id?: string | null
+}): Promise<Category> {
   const { data } = await apiRequest<Category>('/api/v1/admin/categories', {
     method: 'POST',
     body: JSON.stringify(payload),
@@ -258,7 +267,7 @@ export async function createCategory(payload: { slug: string; name: string; sort
 
 export async function updateCategory(
   id: string,
-  payload: { slug: string; name: string; sort_order?: number },
+  payload: { slug: string; name: string; sort_order?: number; parent_id?: string | null },
 ): Promise<Category> {
   const { data } = await apiRequest<Category>(`/api/v1/admin/categories/${id}`, {
     method: 'PUT',

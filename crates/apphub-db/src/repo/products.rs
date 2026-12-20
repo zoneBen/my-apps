@@ -4,8 +4,8 @@ use crate::{DbAccess, DbError, DbRow, DbValue};
 
 const PRODUCT_COLUMNS: &str = "id, slug, name, summary, description_md, type, status, \
 category_id, cover_file_id, video_file_id, video_poster_file_id, featured, featured_rank, \
-app_key, app_secret, signing_public_key, require_client_signature, like_count, view_count, \
-download_count, hot_score, published_at, created_at, updated_at";
+hidden, app_key, app_secret, signing_public_key, require_client_signature, like_count, \
+view_count, download_count, hot_score, published_at, created_at, updated_at";
 
 fn map_product(row: DbRow) -> Result<Product, DbError> {
     Ok(Product {
@@ -22,6 +22,7 @@ fn map_product(row: DbRow) -> Result<Product, DbError> {
         video_poster_file_id: row.opt_string("video_poster_file_id")?,
         featured: row.bool("featured")?,
         featured_rank: row.i64("featured_rank")?,
+        hidden: row.bool("hidden")?,
         app_key: row.string("app_key")?,
         app_secret: row.string("app_secret")?,
         signing_public_key: row.opt_string("signing_public_key")?,
@@ -58,9 +59,9 @@ pub async fn create_product<E: DbAccess + ?Sized>(
     exec.execute(
         "INSERT INTO products \
          (id, slug, name, summary, description_md, type, status, category_id, cover_file_id, \
-          video_file_id, video_poster_file_id, featured, featured_rank, app_key, app_secret, \
-          created_at, updated_at) \
-         VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          video_file_id, video_poster_file_id, featured, featured_rank, hidden, app_key, \
+          app_secret, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         &[
             DbValue::text(&new.id),
             DbValue::text(&new.slug),
@@ -74,6 +75,7 @@ pub async fn create_product<E: DbAccess + ?Sized>(
             DbValue::text_opt(new.video_poster_file_id.clone()),
             DbValue::bool(new.featured),
             DbValue::int(new.featured_rank),
+            DbValue::bool(new.hidden),
             DbValue::text(&new.app_key),
             DbValue::text(&new.app_secret),
             DbValue::int(new.now),
@@ -96,6 +98,7 @@ pub async fn create_product<E: DbAccess + ?Sized>(
         video_poster_file_id: new.video_poster_file_id.clone(),
         featured: new.featured,
         featured_rank: new.featured_rank,
+        hidden: new.hidden,
         app_key: new.app_key.clone(),
         app_secret: new.app_secret.clone(),
         signing_public_key: None,
@@ -145,7 +148,7 @@ pub async fn update_product<E: DbAccess + ?Sized>(
     exec.execute(
         "UPDATE products SET name = ?, summary = ?, description_md = ?, type = ?, \
          category_id = ?, cover_file_id = ?, video_file_id = ?, video_poster_file_id = ?, \
-         featured = ?, featured_rank = ?, updated_at = ? WHERE id = ?",
+         featured = ?, featured_rank = ?, hidden = ?, updated_at = ? WHERE id = ?",
         &[
             DbValue::text(&update.name),
             DbValue::text(&update.summary),
@@ -157,6 +160,7 @@ pub async fn update_product<E: DbAccess + ?Sized>(
             DbValue::text_opt(update.video_poster_file_id.clone()),
             DbValue::bool(update.featured),
             DbValue::int(update.featured_rank),
+            DbValue::bool(update.hidden),
             DbValue::int(update.updated_at),
             DbValue::text(id),
         ],
@@ -216,11 +220,13 @@ pub async fn list_published_related_products<E: DbAccess + ?Sized>(
 ) -> Result<Vec<Product>, DbError> {
     let sql = format!(
         "SELECT {PRODUCT_COLUMNS} FROM products \
-         WHERE status = 'published' \
+         WHERE status = 'published' AND hidden = ? \
            AND id IN (SELECT related_product_id FROM product_relations WHERE product_id = ?) \
          ORDER BY COALESCE(published_at, 0) DESC, name ASC, id ASC"
     );
-    let rows = exec.fetch_all(&sql, &[DbValue::text(product_id)]).await?;
+    let rows = exec
+        .fetch_all(&sql, &[DbValue::bool(false), DbValue::text(product_id)])
+        .await?;
     rows.into_iter().map(map_product).collect()
 }
 
@@ -265,6 +271,8 @@ fn build_where(filter: &ProductFilter, public_only: bool) -> (String, Vec<DbValu
 
     if public_only {
         conditions.push("status = 'published'");
+        conditions.push("hidden = ?");
+        args.push(DbValue::bool(false));
     } else if let Some(status) = filter.status.as_deref().filter(|value| !value.is_empty()) {
         conditions.push("status = ?");
         args.push(DbValue::text(status));
@@ -376,11 +384,14 @@ async fn fetch_simple_products<E: DbAccess + ?Sized>(
     limit: i64,
 ) -> Result<Vec<Product>, DbError> {
     let sql = format!(
-        "SELECT {PRODUCT_COLUMNS} FROM products WHERE status = 'published' AND {where_clause} \
+        "SELECT {PRODUCT_COLUMNS} FROM products WHERE status = 'published' AND hidden = ? AND {where_clause} \
          ORDER BY {order} LIMIT ?"
     );
     let rows = exec
-        .fetch_all(&sql, &[DbValue::int(limit.clamp(1, 50))])
+        .fetch_all(
+            &sql,
+            &[DbValue::bool(false), DbValue::int(limit.clamp(1, 50))],
+        )
         .await?;
     rows.into_iter().map(map_product).collect()
 }
@@ -418,13 +429,18 @@ pub async fn home_featured_products<E: DbAccess + ?Sized>(
     limit: i64,
 ) -> Result<Vec<Product>, DbError> {
     let sql = format!(
-        "SELECT {PRODUCT_COLUMNS} FROM products WHERE status = 'published' AND featured = ? \
-         ORDER BY featured_rank ASC, COALESCE(published_at, 0) DESC, id DESC LIMIT ?"
+        "SELECT {PRODUCT_COLUMNS} FROM products WHERE status = 'published' AND hidden = ? \
+         AND featured = ? ORDER BY featured_rank ASC, COALESCE(published_at, 0) DESC, \
+         id DESC LIMIT ?"
     );
     let rows = exec
         .fetch_all(
             &sql,
-            &[DbValue::bool(true), DbValue::int(limit.clamp(1, 50))],
+            &[
+                DbValue::bool(false),
+                DbValue::bool(true),
+                DbValue::int(limit.clamp(1, 50)),
+            ],
         )
         .await?;
     rows.into_iter().map(map_product).collect()

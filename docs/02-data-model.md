@@ -136,8 +136,11 @@ SQLite 连接初始化（每次建连）：`PRAGMA journal_mode = WAL`、`PRAGMA
 | id | TEXT | PK |
 | slug | TEXT | NOT NULL, UNIQUE |
 | name | TEXT | NOT NULL |
+| parent_id | TEXT | NULL，FK → categories(id) ON DELETE SET NULL，支持无限层级树形分类 |
 | sort_order | INTEGER | NOT NULL DEFAULT 0 |
 | created_at / updated_at | BIGINT | NOT NULL |
+
+索引：`(parent_id)`。删除父分类时子分类 `parent_id` 置空成为顶级分类，关联产品 `category_id` 置空。
 
 #### `products`
 
@@ -156,6 +159,7 @@ SQLite 连接初始化（每次建连）：`PRAGMA journal_mode = WAL`、`PRAGMA
 | video_poster_file_id | TEXT | NULL，视频封面；FK → files(id) ON DELETE SET NULL |
 | featured | BOOLEAN | NOT NULL DEFAULT 0，是否“优秀作品” |
 | featured_rank | INTEGER | NOT NULL DEFAULT 0，越小越靠前 |
+| hidden | BOOLEAN | NOT NULL DEFAULT FALSE，隐藏产品不在首页/列表/检索页展示，仅可通过详情直链（slug 或产品 id）访问 |
 | app_key | TEXT | NOT NULL, UNIQUE，`ak_` + 20 位 base62 |
 | app_secret | TEXT | NOT NULL，`as_` + 43 位 base64url（32 字节随机），可轮换 |
 | signing_public_key | TEXT | NULL，可选 Ed25519 公钥（PEM/base64），用于客户端校验制品签名 |
@@ -167,7 +171,7 @@ SQLite 连接初始化（每次建连）：`PRAGMA journal_mode = WAL`、`PRAGMA
 | published_at | BIGINT | NULL，从 draft 变为 published（首次上架/重新上架）时写入 |
 | created_at / updated_at | BIGINT | NOT NULL |
 
-索引：`(status, featured, featured_rank)`、`(status, published_at)`、`(status, hot_score)`、`(category_id)`、`(type, status)`。
+索引：`(status, featured, featured_rank)`、`(status, published_at)`、`(status, hot_score)`、`(category_id)`、`(type, status)`、`(status, hidden, published_at)`。公开首页、列表与检索统一过滤 `status = 'published' AND hidden = FALSE`；已归档产品可由管理员重新发布。
 搜索：`LOWER(name) LIKE ? ESCAPE '\'` 或 `LOWER(summary) LIKE ?`，输入长度 ≤ 64，转义 `%`、`_`、`\`。首期不使用 SQLite FTS5 / PostgreSQL 全文索引，保持双库一致；后续可通过独立表/索引扩展。
 
 #### `product_tags`
@@ -439,7 +443,7 @@ SQLite 连接初始化（每次建连）：`PRAGMA journal_mode = WAL`、`PRAGMA
 | `uploads:write` | 上传文件、查询上传状态 |
 | `releases:read` | 读取发布与制品（含草稿） |
 | `releases:write` | 创建/更新发布草稿、挂载/卸载制品、删除草稿 |
-| `releases:publish` | 发布 / 撤回发布（`publish` / `yank`） |
+| `releases:publish` | 发布 / 撤回版本（`publish` / `yank`）与产品上架 |
 | `ads:write` | 开屏广告管理（可选扩展） |
 | `notices:write` | 安全通知管理（可选扩展） |
 | `metrics:read` | 读取设备与指标统计 |

@@ -59,6 +59,7 @@ async fn create_product(state: &AppState, slug: &str, name: &str, product_type: 
             video_poster_file_id: None,
             featured: false,
             featured_rank: 0,
+            hidden: false,
             app_key: format!("ak_{slug}"),
             app_secret: "as_test".to_owned(),
             now,
@@ -442,6 +443,7 @@ async fn public_catalog_filters_pagination_and_unpublished_hidden() {
             id: "cat-tools".to_owned(),
             slug: "tools".to_owned(),
             name: "工具".to_owned(),
+            parent_id: None,
             sort_order: 0,
             now,
         },
@@ -465,6 +467,7 @@ async fn public_catalog_filters_pagination_and_unpublished_hidden() {
             video_poster_file_id: None,
             featured: false,
             featured_rank: 0,
+            hidden: false,
             updated_at: now,
         },
     )

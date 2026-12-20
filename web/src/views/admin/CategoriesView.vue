@@ -9,6 +9,8 @@ import {
   ElInputNumber,
   ElMessage,
   ElMessageBox,
+  ElOption,
+  ElSelect,
   ElTable,
   ElTableColumn,
 } from 'element-plus'
@@ -20,6 +22,11 @@ import {
   type Category,
 } from '../../api/admin'
 import { getErrorMessage } from '../../api/http'
+import {
+  buildCategoryTree,
+  categorySubtreeIds,
+  flattenCategoryTree,
+} from '../../utils/category'
 
 const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{1,62}$/
 
@@ -34,14 +41,25 @@ const form = reactive({
   name: '',
   slug: '',
   sortOrder: 0,
+  parentId: '',
 })
 
 const count = computed(() => categories.value.length)
+const categoryTree = computed(() => buildCategoryTree(categories.value))
+const parentOptions = computed(() => {
+  const excluded = editingId.value
+    ? categorySubtreeIds(categories.value, editingId.value)
+    : new Set<string>()
+  return flattenCategoryTree(categories.value).filter(
+    ({ category }) => !excluded.has(category.id),
+  )
+})
 
 function resetForm(): void {
   form.name = ''
   form.slug = ''
   form.sortOrder = 0
+  form.parentId = ''
   formError.value = ''
 }
 
@@ -80,6 +98,7 @@ function openEdit(category: Category): void {
   form.name = category.name
   form.slug = category.slug
   form.sortOrder = category.sort_order
+  form.parentId = category.parent_id ?? ''
   dialogVisible.value = true
 }
 
@@ -108,6 +127,7 @@ async function save(): Promise<void> {
     slug: form.slug.trim(),
     name: form.name.trim(),
     sort_order: form.sortOrder,
+    parent_id: form.parentId || null,
   }
   try {
     if (editingId.value) {
@@ -129,7 +149,7 @@ async function save(): Promise<void> {
 async function removeCategory(category: Category): Promise<void> {
   try {
     await ElMessageBox.confirm(
-      `确定删除分类「${category.name}」吗？关联产品将保留并变为未分类。`,
+      `确定删除分类「${category.name}」吗？其子分类将变为顶级分类，关联产品将保留并变为未分类。`,
       '删除分类',
       { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
     )
@@ -150,7 +170,7 @@ async function removeCategory(category: Category): Promise<void> {
   <div class="categories-page">
     <div class="toolbar">
       <span class="toolbar__desc">
-        维护产品分类名称、Slug 与排序；删除分类后关联产品将保留并变为未分类。
+        树形分类支持无限层级嵌套；点击行首箭头展开/折叠，删除分类后子分类变为顶级分类、关联产品变为未分类。
       </span>
       <div style="flex: 1" />
       <span class="toolbar__count">共 {{ count }} 个分类</span>
@@ -165,7 +185,10 @@ async function removeCategory(category: Category): Promise<void> {
 
     <ElTable
       v-loading="loading"
-      :data="categories"
+      :data="categoryTree"
+      row-key="id"
+      default-expand-all
+      :tree-props="{ children: 'children' }"
       border
       stripe
       empty-text="暂无分类，点击右上角「新建分类」创建第一个分类"
@@ -240,6 +263,23 @@ async function removeCategory(category: Category): Promise<void> {
             用于公开站点筛选链接，2-63 位小写字母、数字或连字符，且以字母或数字开头。
           </p>
         </ElFormItem>
+        <ElFormItem label="上级分类">
+          <ElSelect
+            v-model="form.parentId"
+            clearable
+            filterable
+            placeholder="顶级分类（无上级）"
+            style="width: 100%"
+          >
+            <ElOption
+              v-for="option in parentOptions"
+              :key="option.category.id"
+              :label="`${'\u3000'.repeat(option.depth)}${option.category.name}`"
+              :value="option.category.id"
+            />
+          </ElSelect>
+          <p class="form-hint">不选择则作为顶级分类；支持任意层级嵌套，不能选择自身或其子分类。</p>
+        </ElFormItem>
         <ElFormItem label="排序值">
           <ElInputNumber
             v-model="form.sortOrder"
@@ -249,7 +289,7 @@ async function removeCategory(category: Category): Promise<void> {
             :precision="0"
             style="width: 100%"
           />
-          <p class="form-hint">数值越小越靠前，相同时按分类名称排序。</p>
+          <p class="form-hint">同级中数值越小越靠前，相同时按分类名称排序。</p>
         </ElFormItem>
         <p v-if="formError" class="form-error">{{ formError }}</p>
       </ElForm>
@@ -293,9 +333,10 @@ async function removeCategory(category: Category): Promise<void> {
 }
 
 .category-cell {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 10px;
+  vertical-align: middle;
 }
 
 .category-cell__icon {

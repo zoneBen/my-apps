@@ -141,7 +141,7 @@
 |---|---|---|
 | GET | `/home` | 首页三榜：`featured`、`latest`、`hot` 各返回精简产品卡片；可选 `limit`（默认 8，最大 20） |
 | GET | `/products` | 列表/搜索：`q`、`type`、`category`（slug）、`tag`、`sort`（`latest` 默认 / `hot` / `likes` / `views` / `downloads`）、`featured`、分页 |
-| GET | `/products/{slug}` | 产品详情：基本信息、Markdown 详情、媒体、标签、统计、主发布通道摘要、版本列表（可选）与 `related_products`（仅已发布关联产品的卡片） |
+| GET | `/products/{slug}` | 产品详情：路径参数支持产品 slug 或产品 id；隐藏产品仅可通过详情直链访问。返回基本信息、Markdown 详情、媒体、标签、统计、主发布通道摘要、版本列表（可选）与 `related_products`（仅已发布且未隐藏的关联产品卡片） |
 | GET | `/products/{slug}/releases` | 已发布版本列表：可选 `platform`、`arch`、`channel`、分页；不含草稿/已撤回 |
 | POST | `/products/{slug}/view` | 浏览上报；头 `X-Visitor-Id`；返回 204 或当前计数 |
 | POST | `/products/{slug}/like` | 点赞；头 `X-Visitor-Id`；幂等；返回 `{ liked, like_count }` |
@@ -180,16 +180,16 @@
 | GET | `/products` | 管理列表：`q`、`status`、`type`、`featured`、分页；含草稿/归档 |
 | POST | `/products` | 创建产品（默认 draft，自动生成 AppKey/AppSecret 与默认 `stable` 通道）；`slug` 唯一冲突返回 409 |
 | GET | `/products/{id}` | 产品完整信息（含隐藏字段；AppSecret 不回显，仅返回掩码） |
-| PUT | `/products/{id}` | 全量更新可编辑字段（不含计数、AppKey）；`related_product_ids` 可多选关联产品（单向生效，仅当前产品展示，最多 50 个），详情返回当前产品的 `related_products` 摘要 |
+| PUT | `/products/{id}` | 全量更新可编辑字段（不含计数、AppKey）；支持 `hidden` 隐藏开关与 `related_product_ids` 多选单向关联产品（最多 50 个），详情返回当前产品的 `related_products` 摘要 |
 | DELETE | `/products/{id}` | 归档（`status=archived`）并下架；物理删除仅允许无发布记录且无设备的草稿产品 |
-| POST | `/products/{id}/publish` | 校验至少有一个已发布版本或封面后上架为 `published`，写 `published_at` |
+| POST | `/products/{id}/publish` | 校验至少有一个已发布版本或封面后上架为 `published`，写 `published_at`；草稿与已归档产品均可发布（恢复发布） |
 | POST | `/products/{id}/unpublish` | 下架为 `draft`（保留数据） |
 | PUT | `/products/{id}/featured` | `{ featured, featured_rank }` |
 | GET | `/products/{id}/app-key` | 查看 AppKey（掩码/完整）与签名要求 |
 | POST | `/products/{id}/app-key/rotate` | 轮换 AppSecret（返回新值一次）；旧密钥立即失效 |
 | PUT | `/products/{id}/signing-key` | 设置/清除客户端验签公钥 |
-| GET/POST | `/categories` | 分类列表 / 新建 `{ slug, name, sort_order }` |
-| PUT/DELETE | `/categories/{id}` | 更新 / 删除（有产品引用时 `category_id` 置空） |
+| GET/POST | `/categories` | 分类列表 / 新建 `{ slug, name, sort_order, parent_id? }`（返回扁平列表含 `parent_id`，前端递归构建任意层级树） |
+| PUT/DELETE | `/categories/{id}` | 更新（校验上级存在且不能移动到自身或子分类下）/ 删除（子分类 `parent_id` 与产品 `category_id` 置空） |
 
 媒体管理通过上传文件后绑定 `file_id` 完成：产品更新接口接收 `cover_file_id`、`video_file_id`、`video_poster_file_id`、`media: [{ kind, file_id, poster_file_id, alt_text, sort_order }]`；服务层校验文件存在并属于允许的 `purpose`。
 

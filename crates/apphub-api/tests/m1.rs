@@ -927,6 +927,142 @@ async fn product_channels_releases_publish_and_public_download_flow() {
     let admin_product = body_json(response_admin).await;
     assert_eq!(admin_product["data"]["download_count"], 1);
 
+    // Hidden product: excluded from home/list, still reachable via direct detail slug or product id.
+    let response = send_json(
+        app,
+        Method::PUT,
+        &format!("/api/v1/admin/products/{product_id}"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({
+            "name": "演示固件",
+            "type": "firmware",
+            "summary": "演示简介",
+            "description_md": "",
+            "hidden": true
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body_json(response).await["data"]["hidden"], true);
+
+    let response = send_get(app, "/api/v1/public/home").await;
+    let home = body_json(response).await;
+    assert!(home["data"]["latest"]
+        .as_array()
+        .expect("latest")
+        .iter()
+        .all(|item| item["slug"] != "fw-demo"));
+    let response = send_get(app, "/api/v1/public/products?q=演示").await;
+    let list = body_json(response).await;
+    assert_eq!(list["meta"]["pagination"]["total"], 0);
+    let response = send_get(app, "/api/v1/public/products/fw-demo").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = send_get(app, &format!("/api/v1/public/products/{product_id}")).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body_json(response).await["data"]["slug"], "fw-demo");
+    let response = send_get(app, "/api/v1/public/products/fw-demo/releases").await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    // Unhide restores listing visibility.
+    let response = send_json(
+        app,
+        Method::PUT,
+        &format!("/api/v1/admin/products/{product_id}"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({
+            "name": "演示固件",
+            "type": "firmware",
+            "summary": "演示简介",
+            "description_md": "",
+            "hidden": false
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = send_get(app, "/api/v1/public/products?q=演示").await;
+    assert_eq!(body_json(response).await["meta"]["pagination"]["total"], 1);
+
+    // Open API product publish endpoint: scope required, then idempotent publish.
+    let response = send_json(
+        app,
+        Method::POST,
+        &format!("/api/v1/admin/products/{product_id}/unpublish"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let read_only_token = create_api_key_token(app, &auth, &["products:read"]).await;
+    let response = open_api_call(
+        app,
+        Method::POST,
+        &format!("/api/v1/open/products/{product_id}/publish"),
+        &read_only_token,
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        body_json(response).await["error"]["details"]["required_scope"],
+        "releases:publish"
+    );
+    let publish_token = create_api_key_token(app, &auth, &["releases:publish"]).await;
+    let response = open_api_call(
+        app,
+        Method::POST,
+        &format!("/api/v1/open/products/{product_id}/publish"),
+        &publish_token,
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body_json(response).await["data"]["status"], "published");
+    let response = open_api_call(
+        app,
+        Method::POST,
+        &format!("/api/v1/open/products/{product_id}/publish"),
+        &publish_token,
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    // Archived product can be restored to published via admin publish endpoint.
+    let response = send_json(
+        app,
+        Method::DELETE,
+        &format!("/api/v1/admin/products/{product_id}"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let response = send_json(
+        app,
+        Method::GET,
+        &format!("/api/v1/admin/products/{product_id}"),
+        Some(&auth.cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(body_json(response).await["data"]["status"], "archived");
+    let response = send_json(
+        app,
+        Method::POST,
+        &format!("/api/v1/admin/products/{product_id}/publish"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body_json(response).await["data"]["status"], "published");
+
     // Yank release; public releases endpoint no longer lists it.
     let response = send_json(
         app,
@@ -1151,6 +1287,62 @@ async fn category_management_validation_update_delete_and_product_unlink_flow() 
         .to_owned();
     assert_eq!(created["data"]["name"], "工具链");
     assert_eq!(created["data"]["sort_order"], 5);
+    assert!(created["data"]["parent_id"].is_null());
+
+    // Create a child category and a grandchild to verify unlimited nesting.
+    let response = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/admin/categories",
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({
+            "slug": "sub-tools",
+            "name": "子工具",
+            "sort_order": 0,
+            "parent_id": category_id
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let child = body_json(response).await;
+    let child_id = child["data"]["id"].as_str().expect("child id").to_owned();
+    assert_eq!(child["data"]["parent_id"], category_id);
+
+    let response = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/admin/categories",
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({
+            "slug": "sub-tools-deep",
+            "name": "孙工具",
+            "parent_id": child_id
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let grandchild = body_json(response).await;
+    assert_eq!(grandchild["data"]["parent_id"], child_id);
+
+    // Self-parenting, missing parent and moving under a descendant are rejected.
+    for payload in [
+        json!({ "slug": "tools", "name": "工具链", "parent_id": category_id }),
+        json!({ "slug": "tools", "name": "工具链", "parent_id": child_id }),
+        json!({ "slug": "tools", "name": "工具链", "parent_id": "missing-parent" }),
+    ] {
+        let response = send_json(
+            &app,
+            Method::PUT,
+            &format!("/api/v1/admin/categories/{category_id}"),
+            Some(&auth.cookie),
+            Some(&auth.csrf),
+            Some(payload),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
 
     // List returns the category.
     let response = send_json(
@@ -1164,8 +1356,22 @@ async fn category_management_validation_update_delete_and_product_unlink_flow() 
     .await;
     assert_eq!(response.status(), StatusCode::OK);
     let listed = body_json(response).await;
-    assert_eq!(listed["data"]["items"][0]["id"], category_id);
-    assert_eq!(listed["data"]["items"][0]["slug"], "tools");
+    let root_item = listed["data"]["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|item| item["id"] == category_id)
+        .expect("root category");
+    assert_eq!(root_item["slug"], "tools");
+    assert_eq!(
+        listed["data"]["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .filter(|item| item["parent_id"] == category_id)
+            .count(),
+        1
+    );
 
     // Update category fields.
     let response = send_json(
@@ -1256,7 +1462,14 @@ async fn category_management_validation_update_delete_and_product_unlink_flow() 
     )
     .await;
     let listed = body_json(response).await;
-    assert_eq!(listed["data"]["items"].as_array().map(Vec::len), Some(0));
+    assert_eq!(listed["data"]["items"].as_array().map(Vec::len), Some(2));
+    let child_after = listed["data"]["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|item| item["id"] == child_id)
+        .expect("child remains");
+    assert!(child_after["parent_id"].is_null());
 
     // Deleting again returns 404.
     let response = send_json(
@@ -1688,4 +1901,47 @@ async fn related_products_and_external_artifact_links_flow() {
         update["data"]["release"]["artifacts"][0]["download_url"],
         external_url
     );
+}
+
+async fn create_api_key_token(app: &Router, auth: &Auth, scopes: &[&str]) -> String {
+    let response = send_json(
+        app,
+        Method::POST,
+        "/api/v1/admin/api-keys",
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({ "name": "test-open-key", "scopes": scopes })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    body_json(response).await["data"]["token"]
+        .as_str()
+        .expect("api key token")
+        .to_owned()
+}
+
+async fn open_api_call(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    token: &str,
+    body: Option<Value>,
+) -> axum::response::Response {
+    let authorization = format!("Bearer {token}");
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("host", "localhost")
+        .header("authorization", authorization);
+    let body = match body {
+        Some(value) => {
+            builder = builder.header("content-type", "application/json");
+            Body::from(value.to_string())
+        }
+        None => Body::empty(),
+    };
+    app.clone()
+        .oneshot(builder.body(body).expect("request"))
+        .await
+        .expect("response")
 }

@@ -64,6 +64,7 @@ test('visitor can browse, search, like and download a published product; admin c
   })
   await page.getByRole('button', { name: '创建产品' }).first().click()
   await page.waitForURL(/\/admin\/products\/[^/]+\/edit$/)
+  await expect(page.locator('.app-key-input input')).toHaveValue(/^ak_/)
 
   // Create a release draft, upload an artifact, publish the release.
   await page.goto('/admin/products')
@@ -80,8 +81,10 @@ test('visitor can browse, search, like and download a published product; admin c
   await dialog.locator('.el-select').first().click()
   await page.getByRole('option', { name: /稳定版/ }).click()
   await dialog.locator('input[placeholder="如 1.2.0 或 1.2.0-beta.1"]').fill('1.0.0')
-  await dialog.locator('input[placeholder*="firmware"]').fill('firmware')
-  await dialog.locator('input[placeholder*="x86_64"]').fill('arm64')
+  await dialog.locator('.el-select').nth(1).click()
+  await page.getByRole('option', { name: 'firmware', exact: true }).click()
+  await dialog.locator('.el-select').nth(2).click()
+  await page.getByRole('option', { name: 'arm64', exact: true }).click()
   await dialog.locator('input[placeholder="版本标题"]').fill('1.0.0 正式版')
   await dialog.getByRole('button', { name: '创建草稿' }).click()
   await expect(dialog).toBeHidden()
@@ -290,6 +293,18 @@ test('admin creates, edits and deletes product categories; product form and publ
   const updatedRow = page.locator('.el-table__row', { hasText: '开发工具' }).first()
   await expect(updatedRow).toContainText('dev-tools')
 
+  // Create a child category under the edited category (tree parent selection).
+  await page.getByRole('button', { name: '新建分类' }).click()
+  const childDialog = page.locator('.el-dialog', { hasText: '新建分类' })
+  await childDialog.waitFor()
+  await childDialog.locator('input[placeholder="如：工具链"]').fill('子工具')
+  await childDialog.locator('input[placeholder="如：tools"]').fill('sub-tools')
+  await childDialog.locator('.el-select').first().click()
+  await page.getByRole('option', { name: /开发工具/ }).click()
+  await childDialog.getByRole('button', { name: '创建', exact: true }).click()
+  await expect(childDialog).toBeHidden()
+  await expect(page.locator('.el-table')).toContainText('子工具')
+
   // Product editor category selector lists the new category.
   await page.goto('/admin/products/new')
   const categorySelect = page.locator('.el-select').filter({ hasText: '未分类' }).first()
@@ -310,6 +325,7 @@ test('admin creates, edits and deletes product categories; product form and publ
   await deleteRow.getByRole('button', { name: '删除', exact: true }).click()
   await confirmMessageBox(page)
   await expect(page.locator('.el-table')).not.toContainText('开发工具')
+  await expect(page.locator('.el-table')).toContainText('子工具')
 })
 
 test('admin links related products and external artifact links; home exposes tutorials', async ({
@@ -458,4 +474,98 @@ test('admin links related products and external artifact links; home exposes tut
   await expect(page.getByText('开屏广告（GET /api/v1/client/splash-ad）').first()).toBeVisible()
   await expect(page.getByText('安全通知（GET /api/v1/client/notices）').first()).toBeVisible()
   await expect(page.locator('.tutorial-boundary')).toContainText('AI 助手发布教程')
+})
+
+test('admin can hide a product from listings and republish an archived product', async ({
+  page,
+}) => {
+  await loginAdmin(page)
+  const meResp = await page.request.get('/api/v1/admin/auth/me')
+  expect(meResp.ok()).toBeTruthy()
+  const csrf = (await meResp.json()).data.csrf_token as string
+  const authHeaders = { 'x-csrf-token': csrf }
+
+  const createResp = await page.request.post('/api/v1/admin/products', {
+    headers: authHeaders,
+    data: {
+      slug: 'hidden-fw',
+      name: '隐藏演示固件',
+      type: 'firmware',
+      summary: '隐藏与重新发布测试',
+      description_md: '',
+    },
+  })
+  expect(createResp.ok()).toBeTruthy()
+  const product = (await createResp.json()).data
+  const productId = product.id as string
+
+  const channelsResp = await page.request.get(`/api/v1/admin/products/${productId}/channels`)
+  expect(channelsResp.ok()).toBeTruthy()
+  const channelId = (await channelsResp.json()).data.items[0].id as string
+  const releaseResp = await page.request.post(`/api/v1/admin/products/${productId}/releases`, {
+    headers: authHeaders,
+    data: {
+      channel_id: channelId,
+      version: '1.0.0',
+      platform: 'firmware',
+      arch: 'arm64',
+      title: '1.0.0',
+      artifacts: [
+        {
+          url: 'https://downloads.example.com/hidden-fw-1.0.0.bin',
+          name: 'hidden-fw-1.0.0.bin',
+          kind: 'firmware',
+        },
+      ],
+    },
+  })
+  expect(releaseResp.ok()).toBeTruthy()
+  const releaseId = (await releaseResp.json()).data.id as string
+  expect(
+    (
+      await page.request.post(`/api/v1/admin/releases/${releaseId}/publish`, {
+        headers: authHeaders,
+      })
+    ).ok(),
+  ).toBeTruthy()
+  expect(
+    (
+      await page.request.post(`/api/v1/admin/products/${productId}/publish`, {
+        headers: authHeaders,
+      })
+    ).ok(),
+  ).toBeTruthy()
+
+  // Product edit exposes the AppKey and allows hiding the product.
+  await page.goto(`/admin/products/${productId}/edit`, { waitUntil: 'networkidle' })
+  await expect(page.locator('.app-key-input input')).toHaveValue(/^ak_/)
+  const hiddenItem = page.locator('.el-form-item').filter({ hasText: '隐藏产品' }).first()
+  await hiddenItem.locator('.el-switch').click()
+  await Promise.all([
+    page.waitForResponse(
+      (resp) =>
+        resp.url().includes(`/api/v1/admin/products/${productId}`) &&
+        resp.request().method() === 'PUT',
+    ),
+    page.getByRole('button', { name: '保存修改' }).first().click(),
+  ])
+
+  // Hidden product disappears from home/list but direct detail remains accessible.
+  await page.goto('/', { waitUntil: 'networkidle' })
+  await expect(page.getByText('隐藏演示固件')).toHaveCount(0)
+  await page.goto('/products', { waitUntil: 'networkidle' })
+  await expect(page.getByText('隐藏演示固件')).toHaveCount(0)
+  await page.goto('/products/hidden-fw', { waitUntil: 'networkidle' })
+  await expect(page.locator('h1')).toHaveText('隐藏演示固件')
+
+  // Admin list shows the hidden tag; archived product can be republished.
+  await page.goto('/admin/products', { waitUntil: 'networkidle' })
+  const row = page.locator('.el-table__row', { hasText: '隐藏演示固件' }).first()
+  await row.waitFor()
+  await expect(row).toContainText('隐藏')
+  await row.getByRole('button', { name: '归档', exact: true }).click()
+  await confirmMessageBox(page)
+  await expect(row).toContainText('已归档')
+  await row.getByRole('button', { name: '重新发布', exact: true }).click()
+  await expect(row).toContainText('已发布')
 })

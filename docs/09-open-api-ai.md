@@ -38,12 +38,12 @@
 | 作用域 | 允许的操作 |
 |---|---|
 | `products:read` | 读取产品（含草稿）、通道、媒体引用 |
-| `products:write` | 创建产品草稿、更新产品信息与媒体引用（不能发布/下架/归档/删除产品在 Open API 中不提供） |
+| `products:write` | 创建产品草稿、更新产品信息与媒体引用（产品上架需 `releases:publish`；下架/归档/删除不在 Open API 提供） |
 | `channels:write` | 创建/更新通道 |
 | `uploads:write` | 一次性上传、分片上传、查询/取消上传进度 |
 | `releases:read` | 读取发布与制品（含草稿） |
 | `releases:write` | 创建/更新发布草稿、挂载或移除制品、删除草稿 |
-| `releases:publish` | 发布草稿、撤回（yank）已发布版本 |
+| `releases:publish` | 发布草稿、撤回（yank）已发布版本、上架产品（草稿或已归档产品恢复发布） |
 | `ads:write` | 开屏广告管理（首期 Open API 可不实现，保留作用域） |
 | `notices:write` | 安全通知管理（首期 Open API 可不实现，保留作用域） |
 | `metrics:read` | 读取设备与指标概览 |
@@ -57,7 +57,7 @@
 | **只读监控** | `products:read, releases:read, metrics:read` | 看板/报表类脚本 |
 
 - 调用接口缺少所需作用域时返回 `403 FORBIDDEN`，`details.required_scope` 指出缺哪个权限。
-- 示例：`publish=true` 但 Key 无 `releases:publish` **必须返回 403，不得静默降级为草稿**（避免调用方误以为已发布）。
+- 示例：`publish=true` 但 Key 无 `releases:publish` **必须返回 403，不得静默降级为草稿**（避免调用方误以为已发布）；调用产品上架接口缺少该作用域同样返回 403。
 
 ### 3.3 吊销与过期
 
@@ -87,7 +87,8 @@
 | GET | `/open/products` | `products:read` | 查询：`q`（名称/summary 模糊）、`slug`（精确）、`type`、`status`、`page`、`page_size` |
 | POST | `/open/products` | `products:write` | 创建产品草稿 `{ slug, name, type, summary?, description_md?, category_id?, tags? }`；slug 已存在返回 `409 CONFLICT` 且 `details.existing_product_id` 给出既有产品 id |
 | GET | `/open/products/{id}` | `products:read` | 产品详情（含草稿、`app_key`；不返回 `app_secret`） |
-| PUT | `/open/products/{id}` | `products:write` | 更新 `name/summary/description_md/type/category_id/tags/cover_file_id/video_file_id/video_poster_file_id/media`；不允许改 slug（避免破坏外部引用）。产品 `status` 不能通过 Open API 修改（不能发布/下架/归档） |
+| PUT | `/open/products/{id}` | `products:write` | 更新 `name/summary/description_md/type/category_id/tags/cover_file_id/video_file_id/video_poster_file_id/media`；不允许改 slug（避免破坏外部引用）。产品 `status` 不能通过更新接口修改，上架请使用专用 publish 接口 |
+| POST | `/open/products/{id}/publish` | `releases:publish` | 上架产品（草稿或已归档产品恢复发布）：要求产品已有封面图或至少一个已发布版本；已发布产品幂等返回当前详情；缺少作用域返回 403 |
 | GET | `/open/products/{id}/channels` | `products:read` 或 `releases:read` | 通道列表（含 `is_default`、`id`、`slug`、`name`） |
 | POST | `/open/products/{id}/channels` | `channels:write` | 创建通道 `{ slug, name, description? }`；冲突 409 |
 
@@ -265,7 +266,7 @@ curl -sS "$BASE/api/v1/open/releases/$RELEASE_ID" -H "$H_AUTH"
 
 ## 8. 安全边界与审计
 
-- Open API **不提供**：产品删除/归档/发布上架、管理员认证、API Key 管理、系统设置、审计日志读取、设备明细、文件删除、发布删除（草稿删除仅在管理端）。作用域与控制面最小化。
+- Open API **不提供**：产品删除/归档/下架、管理员认证、API Key 管理、系统设置、审计日志读取、设备明细、文件删除、发布删除（草稿删除仅在管理端）。产品上架仅通过 `POST /open/products/{id}/publish` 且需要 `releases:publish` 作用域；作用域与控制面最小化。
 - 所有写请求（产品、通道、上传完成、发布、撤回）写 `audit_logs`：`actor_type = 'api_key'`、`actor_id = key.id`、动作与资源 ID、摘要、请求 IP 哈希、`request_id`；不记录密钥与文件内容。
 - 上传的文件进入私有区，只有被发布或用于公开内容后才对外可读；AI 无法直接把文件设为 public（发布动作由发布权限控制）。
 - 建议密钥有效期 ≤ 90 天；不再使用的 Key 立即吊销；泄露时按 08 事件响应处理。
@@ -279,6 +280,6 @@ curl -sS "$BASE/api/v1/open/releases/$RELEASE_ID" -H "$H_AUTH"
 - [ ] `uploads:write` Key 可完成小文件与分片上传、续传、校验失败重试、取消；
 - [ ] `AI 上传（仅草稿）` Key 创建发布后状态为 `draft`，前台与客户端升级接口均不可见；
 - [ ] 同一 Key 尝试 `publish=true` 返回 403 且不产生发布副作用；
-- [ ] `releases:publish` Key 可发布/撤回，发布后客户端升级检查可见、制品可下载且 SHA-256 一致；
+- [ ] `releases:publish` Key 可发布/撤回版本并上架产品（含已归档产品恢复发布），发布后客户端升级检查可见、制品可下载且 SHA-256 一致；
 - [ ] OpenAPI JSON 可被标准工具解析；重复 `Idempotency-Key` 返回同一结果；
 - [ ] 所有 Open API 写操作可在后台审计日志中按 API Key 查见。

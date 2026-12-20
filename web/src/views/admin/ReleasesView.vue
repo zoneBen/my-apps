@@ -217,6 +217,17 @@ async function saveDetail(): Promise<void> {
 }
 
 // ---- artifacts ----
+const platformOptions = [
+  'firmware',
+  'android',
+  'ios',
+  'windows',
+  'linux',
+  'macos',
+  'generic',
+]
+const archOptions = ['x86_64', 'amd64', 'arm64', 'aarch64', 'armv7', 'armhf', 'any']
+
 const artifactKind = ref('firmware')
 const linkDialogVisible = ref(false)
 const linkSaving = ref(false)
@@ -600,10 +611,38 @@ async function handleDelete(): Promise<void> {
             <ElInput v-model="createForm.version" placeholder="如 1.2.0 或 1.2.0-beta.1" />
           </ElFormItem>
           <ElFormItem label="平台">
-            <ElInput v-model="createForm.platform" placeholder="firmware / windows / android / generic" />
+            <ElSelect
+              v-model="createForm.platform"
+              filterable
+              allow-create
+              default-first-option
+              placeholder="选择或输入平台"
+              style="width: 100%"
+            >
+              <ElOption
+                v-for="option in platformOptions"
+                :key="option"
+                :label="option"
+                :value="option"
+              />
+            </ElSelect>
           </ElFormItem>
           <ElFormItem label="架构">
-            <ElInput v-model="createForm.arch" placeholder="x86_64 / arm64 / any" />
+            <ElSelect
+              v-model="createForm.arch"
+              filterable
+              allow-create
+              default-first-option
+              placeholder="选择或输入架构"
+              style="width: 100%"
+            >
+              <ElOption
+                v-for="option in archOptions"
+                :key="option"
+                :label="option"
+                :value="option"
+              />
+            </ElSelect>
           </ElFormItem>
           <ElFormItem label="标题">
             <ElInput v-model="createForm.title" placeholder="版本标题" />

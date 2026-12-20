@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
   ElButton,
@@ -27,6 +27,7 @@ import {
   type MediaInput,
 } from '../../api/admin'
 import { getErrorMessage } from '../../api/http'
+import { flattenCategoryTree } from '../../utils/category'
 
 interface EditableMedia {
   file_id: string
@@ -47,6 +48,9 @@ const errorText = ref('')
 const categories = ref<Category[]>([])
 const productOptions = ref<AdminProductListItem[]>([])
 const status = ref('draft')
+const appKey = ref('')
+const appKeyCopied = ref(false)
+let appKeyTimer: number | undefined
 const coverUrl = ref<string | null>(null)
 const videoUrl = ref<string | null>(null)
 const videoPosterUrl = ref<string | null>(null)
@@ -62,6 +66,7 @@ const form = reactive({
   tagsText: '',
   featured: false,
   featured_rank: 0,
+  hidden: false,
   cover_file_id: null as string | null,
   video_file_id: null as string | null,
   video_poster_file_id: null as string | null,
@@ -71,6 +76,29 @@ const form = reactive({
 const relatedCandidates = computed(() =>
   productOptions.value.filter((item) => item.id !== productId.value),
 )
+
+const categoryOptions = computed(() => flattenCategoryTree(categories.value))
+
+function copyAppKey(): void {
+  if (!appKey.value || typeof navigator === 'undefined' || !navigator.clipboard) return
+  void navigator.clipboard
+    .writeText(appKey.value)
+    .then(() => {
+      appKeyCopied.value = true
+      ElMessage.success('AppKey 已复制')
+      window.clearTimeout(appKeyTimer)
+      appKeyTimer = window.setTimeout(() => {
+        appKeyCopied.value = false
+      }, 1800)
+    })
+    .catch(() => {
+      ElMessage.error('复制失败，请手动选择复制')
+    })
+}
+
+onBeforeUnmount(() => {
+  window.clearTimeout(appKeyTimer)
+})
 
 const typeLabels: Record<string, string> = {
   firmware: '固件',
@@ -100,10 +128,12 @@ function resetForm(): void {
   form.tagsText = ''
   form.featured = false
   form.featured_rank = 0
+  form.hidden = false
   form.cover_file_id = null
   form.video_file_id = null
   form.video_poster_file_id = null
   form.relatedProductIds = []
+  appKey.value = ''
   coverUrl.value = null
   videoUrl.value = null
   videoPosterUrl.value = null
@@ -147,6 +177,8 @@ async function loadProduct(): Promise<void> {
     form.tagsText = product.tags.join(', ')
     form.featured = product.featured
     form.featured_rank = product.featured_rank
+    form.hidden = product.hidden
+    appKey.value = product.app_key
     form.cover_file_id = product.cover_file_id
     form.video_file_id = product.video_file_id
     form.video_poster_file_id = product.video_poster_file_id
@@ -261,6 +293,7 @@ async function save(): Promise<void> {
       tags: parseTags(form.tagsText),
       featured: form.featured,
       featured_rank: form.featured_rank ?? 0,
+      hidden: form.hidden,
       cover_file_id: form.cover_file_id,
       video_file_id: form.video_file_id,
       video_poster_file_id: form.video_poster_file_id,
@@ -380,10 +413,10 @@ async function save(): Promise<void> {
                   style="width: 100%"
                 >
                   <ElOption
-                    v-for="category in categories"
-                    :key="category.id"
-                    :label="`${category.name}（${category.slug}）`"
-                    :value="category.id"
+                    v-for="option in categoryOptions"
+                    :key="option.category.id"
+                    :label="`${'\u3000'.repeat(option.depth)}${option.category.name}（${option.category.slug}）`"
+                    :value="option.category.id"
                   />
                 </ElSelect>
               </ElFormItem>
@@ -536,6 +569,12 @@ async function save(): Promise<void> {
             <ElFormItem label="精选排序（越小越靠前）">
               <ElInputNumber v-model="form.featured_rank" :step="1" />
             </ElFormItem>
+            <ElFormItem label="隐藏产品">
+              <ElSwitch v-model="form.hidden" />
+              <p class="muted form-switch-hint">
+                开启后不在首页、列表与检索页展示，仅可通过产品详情直链访问。
+              </p>
+            </ElFormItem>
           </ElForm>
           <ElButton type="primary" :loading="saving" style="width: 100%" @click="save">
             {{ isNew ? '创建产品' : '保存修改' }}
@@ -543,6 +582,22 @@ async function save(): Promise<void> {
           <p v-if="!isNew" class="muted" style="font-size: 12px; margin: 10px 0 0">
             上架前至少需要上传封面或发布一个版本。
           </p>
+        </section>
+
+        <section v-if="!isNew" class="panel-card">
+          <h3>客户端接入</h3>
+          <p class="muted panel-desc">
+            客户端程序使用以下 AppKey 作为 <code>X-App-Key</code> 请求头，用于注册、心跳、升级、开屏广告与安全通知。
+          </p>
+          <div class="app-key-row">
+            <ElInput :model-value="appKey" readonly class="app-key-input" />
+            <ElButton :disabled="!appKey" @click="copyAppKey">
+              {{ appKeyCopied ? '已复制' : '复制' }}
+            </ElButton>
+          </div>
+          <RouterLink to="/tutorials/client-integration" target="_blank" class="field-link">
+            查看程序接入教程 ↗
+          </RouterLink>
         </section>
 
         <ChannelsPanel v-if="!isNew" :product-id="productId" />
@@ -771,6 +826,34 @@ async function save(): Promise<void> {
 .public-link:hover {
   border-color: rgba(34, 211, 238, 0.55);
   background: rgba(34, 211, 238, 0.12);
+}
+
+.form-switch-hint {
+  width: 100%;
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.app-key-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 10px;
+}
+
+.app-key-input {
+  font-family: var(--font-mono);
+}
+
+.app-key-input :deep(.el-input__inner) {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: #9ff3fc;
+}
+
+.panel-card .field-link {
+  display: inline-flex;
 }
 
 .cover-actions {

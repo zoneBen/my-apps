@@ -102,6 +102,10 @@ pub fn router() -> Router<AppState> {
             "/api/v1/open/products/{id}/channels",
             get(list_channels).post(create_channel),
         )
+        .route(
+            "/api/v1/open/products/{id}/publish",
+            axum::routing::post(publish_product),
+        )
 }
 
 async fn list_products(
@@ -227,6 +231,7 @@ async fn create_product(
         video_poster_file_id: body.video_poster_file_id,
         featured: false,
         featured_rank: 0,
+        hidden: false,
         app_key,
         app_secret,
         now,
@@ -392,6 +397,7 @@ async fn update_product(
             video_poster_file_id,
             featured: existing.featured,
             featured_rank: existing.featured_rank,
+            hidden: existing.hidden,
             updated_at: now,
         },
     )
@@ -431,6 +437,73 @@ async fn update_product(
         .map_err(ApiError::from_db)?
         .ok_or_else(|| ApiError::internal("更新后无法读取产品"))?;
     let dto = admin_product_detail(&mut db, &product).await?;
+    Ok(ok(dto, Some(request_id.0)))
+}
+
+async fn publish_product(
+    State(state): State<AppState>,
+    Extension(context): Extension<OpenContext>,
+    Extension(request_id): Extension<RequestId>,
+    Path(product_id): Path<String>,
+) -> ApiResult<Json<ApiResponse<AdminProductDto>>> {
+    context.require(Scope::ReleasesPublish)?;
+    let mut db = state.db.clone();
+    let product = repo::products::get_product(&mut db, &product_id)
+        .await
+        .map_err(ApiError::from_db)?
+        .ok_or_else(|| ApiError::not_found("产品不存在"))?;
+    if product.status == "published" {
+        let dto = admin_product_detail(&mut db, &product).await?;
+        return Ok(ok(dto, Some(request_id.0)));
+    }
+    let has_published_release = repo::products::product_has_published_release(&mut db, &product_id)
+        .await
+        .map_err(ApiError::from_db)?;
+    if product.cover_file_id.is_none() && !has_published_release {
+        return Err(ApiError::validation("上架前至少上传封面图或发布一个版本"));
+    }
+    let now = now_ms();
+    let mut tx = state.db.begin().await.map_err(ApiError::from_db)?;
+    repo::products::publish_product(&mut tx, &product_id, now)
+        .await
+        .map_err(ApiError::from_db)?;
+    repo::products::mark_product_assets_public(&mut tx, &product_id, now)
+        .await
+        .map_err(ApiError::from_db)?;
+    let weights = repo::settings::hot_weights(&mut tx)
+        .await
+        .map_err(ApiError::from_db)?;
+    let hot_score = repo::products::compute_hot_score(
+        product.like_count,
+        product.view_count,
+        product.download_count,
+        Some(now),
+        now,
+        &weights,
+    );
+    repo::products::set_hot_score(&mut tx, &product_id, hot_score)
+        .await
+        .map_err(ApiError::from_db)?;
+    repo::audit::insert_audit(
+        &mut tx,
+        &open_audit_entry(
+            &context,
+            "product.publish",
+            "product",
+            Some(product_id.clone()),
+            format!("Open API（{}）上架产品：{}", context.key_name, product.name),
+            Some(json!({ "key_name": context.key_name })),
+            now,
+        ),
+    )
+    .await
+    .map_err(ApiError::from_db)?;
+    tx.commit().await.map_err(ApiError::from_db)?;
+    let updated = repo::products::get_product(&mut db, &product_id)
+        .await
+        .map_err(ApiError::from_db)?
+        .ok_or_else(|| ApiError::internal("发布后无法读取产品"))?;
+    let dto = admin_product_detail(&mut db, &updated).await?;
     Ok(ok(dto, Some(request_id.0)))
 }
 

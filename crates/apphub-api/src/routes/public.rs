@@ -170,10 +170,17 @@ async fn list_products(
     ))
 }
 
-async fn published_product_by_slug(db: &mut Database, slug: &str) -> ApiResult<Product> {
-    repo::products::get_product_by_slug(db, slug)
+async fn published_product_by_key(db: &mut Database, key: &str) -> ApiResult<Product> {
+    let by_slug = repo::products::get_product_by_slug(db, key)
         .await
-        .map_err(ApiError::from_db)?
+        .map_err(ApiError::from_db)?;
+    let product = match by_slug {
+        Some(product) => Some(product),
+        None => repo::products::get_product(db, key)
+            .await
+            .map_err(ApiError::from_db)?,
+    };
+    product
         .filter(|product| product.status == "published")
         .ok_or_else(|| ApiError::not_found("产品不存在或未发布"))
 }
@@ -211,7 +218,7 @@ async fn product_detail(
     headers: HeaderMap,
 ) -> ApiResult<Json<ApiResponse<ProductDetailDto>>> {
     let mut db = state.db.clone();
-    let product = published_product_by_slug(&mut db, &slug).await?;
+    let product = published_product_by_key(&mut db, &slug).await?;
     let liked = match optional_visitor_id(&headers) {
         Some(visitor) => repo::likes::has_liked(&mut db, &product.id, &visitor)
             .await
@@ -242,7 +249,7 @@ async fn like_product(
     let visitor_id = validate_visitor_id(&headers)?;
     enforce(&state, "public_like", &headers, 10, 60_000)?;
     let mut db = state.db.clone();
-    let product = published_product_by_slug(&mut db, &slug).await?;
+    let product = published_product_by_key(&mut db, &slug).await?;
     let now = now_ms();
     let like_id = Uuid::now_v7().to_string();
     let ip_hash = crate::auth::optional_ip_key(&headers);
@@ -270,7 +277,7 @@ async fn unlike_product(
     let visitor_id = validate_visitor_id(&headers)?;
     enforce(&state, "public_like", &headers, 10, 60_000)?;
     let mut db = state.db.clone();
-    let product = published_product_by_slug(&mut db, &slug).await?;
+    let product = published_product_by_key(&mut db, &slug).await?;
     let now = now_ms();
     let mut tx = state.db.begin().await.map_err(ApiError::from_db)?;
     let (_removed, like_count) =
@@ -296,7 +303,7 @@ async fn view_product(
     let visitor_id = validate_visitor_id(&headers)?;
     enforce(&state, "public_view", &headers, 60, 60_000)?;
     let mut db = state.db.clone();
-    let product = published_product_by_slug(&mut db, &slug).await?;
+    let product = published_product_by_key(&mut db, &slug).await?;
     let counted = register_view(&state, &product.id, &visitor_id, now_ms());
     Ok(ok(ViewData { counted }, Some(request_id.0)))
 }
@@ -348,11 +355,7 @@ async fn product_releases(
     Query(query): Query<ReleaseListQuery>,
 ) -> ApiResult<Json<ApiResponse<PublicReleaseListData>>> {
     let mut db = state.db.clone();
-    let product = repo::products::get_product_by_slug(&mut db, &slug)
-        .await
-        .map_err(ApiError::from_db)?
-        .filter(|product| product.status == "published")
-        .ok_or_else(|| ApiError::not_found("产品不存在或未发布"))?;
+    let product = published_product_by_key(&mut db, &slug).await?;
 
     let releases = repo::releases::list_published_releases(
         &mut db,

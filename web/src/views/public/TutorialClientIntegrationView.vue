@@ -254,7 +254,7 @@ const signature = crypto.createHmac('sha256', appSecret).update(canonical).diges
             <li>
               <span class="tut-step-title">获取产品 AppKey</span>
               管理后台创建产品时会自动生成 <code>app_key</code>（<code>ak_</code> 开头）。
-              客户端向管理员获取该 AppKey，并内置到客户端配置或编译进安装包（AppKey 用于识别产品，不属于高敏感密钥）。
+              管理员可在后台「产品管理 → 编辑产品 → 客户端接入」面板直接查看并复制 AppKey，再提供给客户端内置到配置或安装包（AppKey 用于识别产品，不属于高敏感密钥）。
               若产品仍为草稿，需管理员先在后台发布产品，否则客户端请求会返回 <code>401 APP_KEY_INVALID</code>。
             </li>
             <li>

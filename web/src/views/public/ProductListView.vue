@@ -10,6 +10,7 @@ import {
   type PublicCategory,
 } from '../../api/public'
 import { getErrorMessage } from '../../api/http'
+import { buildCategoryTree, flattenCategoryTree } from '../../utils/category'
 
 const PAGE_SIZE = 12
 
@@ -59,6 +60,7 @@ const pagination = computed(() => data.value?.meta.pagination ?? null)
 const total = computed(() => pagination.value?.total ?? items.value.length)
 const totalPages = computed(() => pagination.value?.total_pages ?? 0)
 const errorMessage = computed(() => getErrorMessage(error.value))
+const categoryOptions = computed(() => flattenCategoryTree(buildCategoryTree(categories.value)))
 const hasActiveFilters = computed(
   () =>
     search.value.trim() !== '' ||
@@ -156,8 +158,12 @@ onBeforeUnmount(() => {
       </select>
       <select v-model="category" aria-label="按分类筛选">
         <option value="">全部分类</option>
-        <option v-for="item in categories" :key="item.id" :value="item.slug">
-          {{ item.name }}
+        <option
+          v-for="option in categoryOptions"
+          :key="option.category.id"
+          :value="option.category.slug"
+        >
+          {{ '\u3000'.repeat(option.depth) }}{{ option.category.name }}
         </option>
       </select>
       <select v-model="sort" aria-label="排序方式">

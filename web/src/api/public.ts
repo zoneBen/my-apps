@@ -67,6 +67,7 @@ export interface PublicCategory {
   id: string
   slug: string
   name: string
+  parent_id: string | null
   sort_order: number
 }
 

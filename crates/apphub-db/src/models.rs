@@ -128,6 +128,7 @@ pub struct Category {
     pub id: String,
     pub slug: String,
     pub name: String,
+    pub parent_id: Option<String>,
     pub sort_order: i64,
     pub created_at: i64,
     pub updated_at: i64,
@@ -138,6 +139,7 @@ pub struct NewCategory {
     pub id: String,
     pub slug: String,
     pub name: String,
+    pub parent_id: Option<String>,
     pub sort_order: i64,
     pub now: i64,
 }
@@ -146,6 +148,7 @@ pub struct NewCategory {
 pub struct UpdateCategory {
     pub slug: String,
     pub name: String,
+    pub parent_id: Option<String>,
     pub sort_order: i64,
 }
 
@@ -164,6 +167,7 @@ pub struct Product {
     pub video_poster_file_id: Option<String>,
     pub featured: bool,
     pub featured_rank: i64,
+    pub hidden: bool,
     pub app_key: String,
     pub app_secret: String,
     pub signing_public_key: Option<String>,
@@ -191,6 +195,7 @@ pub struct NewProduct {
     pub video_poster_file_id: Option<String>,
     pub featured: bool,
     pub featured_rank: i64,
+    pub hidden: bool,
     pub app_key: String,
     pub app_secret: String,
     pub now: i64,
@@ -208,6 +213,7 @@ pub struct UpdateProductRow {
     pub video_poster_file_id: Option<String>,
     pub featured: bool,
     pub featured_rank: i64,
+    pub hidden: bool,
     pub updated_at: i64,
 }
 

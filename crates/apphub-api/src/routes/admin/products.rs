@@ -64,6 +64,8 @@ pub struct CreateProductBody {
     #[serde(default)]
     pub featured: bool,
     pub featured_rank: Option<i64>,
+    #[serde(default)]
+    pub hidden: bool,
     pub cover_file_id: Option<String>,
     pub video_file_id: Option<String>,
     pub video_poster_file_id: Option<String>,
@@ -87,6 +89,7 @@ pub struct UpdateProductBody {
     pub tags: Vec<String>,
     pub featured: Option<bool>,
     pub featured_rank: Option<i64>,
+    pub hidden: Option<bool>,
     pub cover_file_id: Option<String>,
     pub video_file_id: Option<String>,
     pub video_poster_file_id: Option<String>,
@@ -105,6 +108,8 @@ pub struct CreateCategoryBody {
     pub slug: String,
     pub name: String,
     pub sort_order: Option<i64>,
+    #[serde(default)]
+    pub parent_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -112,6 +117,7 @@ pub struct CategoryDto {
     pub id: String,
     pub slug: String,
     pub name: String,
+    pub parent_id: Option<String>,
     pub sort_order: i64,
 }
 
@@ -121,6 +127,7 @@ impl From<apphub_db::models::Category> for CategoryDto {
             id: category.id,
             slug: category.slug,
             name: category.name,
+            parent_id: category.parent_id,
             sort_order: category.sort_order,
         }
     }
@@ -431,6 +438,7 @@ async fn create_product(
         video_poster_file_id: body.video_poster_file_id,
         featured: body.featured,
         featured_rank,
+        hidden: body.hidden,
         app_key,
         app_secret,
         now,
@@ -554,6 +562,7 @@ async fn update_product(
         video_poster_file_id: body.video_poster_file_id,
         featured: body.featured.unwrap_or(existing.featured),
         featured_rank: body.featured_rank.unwrap_or(existing.featured_rank),
+        hidden: body.hidden.unwrap_or(existing.hidden),
         updated_at: now,
     };
 
@@ -647,9 +656,6 @@ async fn publish_product(
         .await
         .map_err(ApiError::from_db)?
         .ok_or_else(|| ApiError::not_found("产品不存在"))?;
-    if product.status == "archived" {
-        return Err(ApiError::conflict("已归档的产品无法直接发布"));
-    }
     let has_published_release = repo::products::product_has_published_release(&mut db, &product_id)
         .await
         .map_err(ApiError::from_db)?;
@@ -820,6 +826,54 @@ fn validate_category_body(body: &CreateCategoryBody) -> ApiResult<(String, Strin
     Ok((slug, name, body.sort_order.unwrap_or(0)))
 }
 
+async fn validate_category_parent(
+    db: &mut apphub_db::Database,
+    category_id: Option<&str>,
+    parent_id: Option<String>,
+) -> ApiResult<Option<String>> {
+    let parent_id = parent_id
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty());
+    let Some(parent_id) = parent_id else {
+        return Ok(None);
+    };
+    if category_id.is_some_and(|current| current == parent_id) {
+        return Err(ApiError::validation_details(
+            "分类不能作为自己的上级分类",
+            json!({ "field": "parent_id" }),
+        ));
+    }
+    let parent = repo::categories::get_category(db, &parent_id)
+        .await
+        .map_err(ApiError::from_db)?;
+    if parent.is_none() {
+        return Err(ApiError::validation_details(
+            "上级分类不存在",
+            json!({ "field": "parent_id" }),
+        ));
+    }
+    if let Some(current_id) = category_id {
+        let mut cursor = Some(parent_id.clone());
+        let mut visited: std::collections::HashSet<String> = std::collections::HashSet::new();
+        while let Some(ancestor_id) = cursor {
+            if ancestor_id == current_id {
+                return Err(ApiError::validation_details(
+                    "不能将分类移动到其子分类下",
+                    json!({ "field": "parent_id" }),
+                ));
+            }
+            if !visited.insert(ancestor_id.clone()) {
+                break;
+            }
+            let ancestor = repo::categories::get_category(db, &ancestor_id)
+                .await
+                .map_err(ApiError::from_db)?;
+            cursor = ancestor.and_then(|item| item.parent_id);
+        }
+    }
+    Ok(Some(parent_id))
+}
+
 async fn create_category(
     State(state): State<AppState>,
     Extension(context): Extension<AdminContext>,
@@ -829,6 +883,8 @@ async fn create_category(
     let (slug, name, sort_order) = validate_category_body(&body)?;
     let now = now_ms();
     let category_id = Uuid::now_v7().to_string();
+    let mut db = state.db.clone();
+    let parent_id = validate_category_parent(&mut db, None, body.parent_id).await?;
     let mut tx = state.db.begin().await.map_err(ApiError::from_db)?;
     let category = repo::categories::create_category(
         &mut tx,
@@ -836,6 +892,7 @@ async fn create_category(
             id: category_id.clone(),
             slug,
             name: name.clone(),
+            parent_id,
             sort_order,
             now,
         },
@@ -872,6 +929,8 @@ async fn update_category(
 ) -> ApiResult<Json<ApiResponse<CategoryDto>>> {
     let (slug, name, sort_order) = validate_category_body(&body)?;
     let now = now_ms();
+    let mut db = state.db.clone();
+    let parent_id = validate_category_parent(&mut db, Some(&category_id), body.parent_id).await?;
     let mut tx = state.db.begin().await.map_err(ApiError::from_db)?;
     let updated = repo::categories::update_category(
         &mut tx,
@@ -879,6 +938,7 @@ async fn update_category(
         &apphub_db::models::UpdateCategory {
             slug,
             name: name.clone(),
+            parent_id,
             sort_order,
         },
         now,
@@ -906,7 +966,6 @@ async fn update_category(
     .await
     .map_err(ApiError::from_db)?;
     tx.commit().await.map_err(ApiError::from_db)?;
-    let mut db = state.db.clone();
     let category = repo::categories::get_category(&mut db, &category_id)
         .await
         .map_err(ApiError::from_db)?

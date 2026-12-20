@@ -83,6 +83,13 @@ pub fn document() -> Json<Value> {
                     "responses": { "200": { "description": "Updated product" } }
                 }
             },
+            "/api/v1/open/products/{id}/publish": {
+                "post": {
+                    "summary": "Publish (shelf) a product (draft or archived); requires releases:publish and either a cover image or at least one published release",
+                    "tags": ["products"],
+                    "responses": { "200": { "description": "Published product" }, "403": { "description": "Missing releases:publish scope" }, "422": { "description": "Product lacks cover/release" } }
+                }
+            },
             "/api/v1/open/products/{id}/channels": {
                 "get": { "summary": "List channels (requires products:read or releases:read)", "tags": ["products"], "responses": { "200": { "description": "Channels" } } },
                 "post": { "summary": "Create a channel (requires channels:write)", "tags": ["products"], "responses": { "200": { "description": "Created channel" } } }
