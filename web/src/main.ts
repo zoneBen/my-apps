@@ -9,6 +9,7 @@ import './styles/tokens.css'
 import './styles/base.css'
 import './styles/public.css'
 import './styles/hero.css'
+import './styles/tutorial.css'
 import './styles/admin.css'
 
 const app = createApp(App)

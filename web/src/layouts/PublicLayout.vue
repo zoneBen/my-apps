@@ -35,7 +35,13 @@ import { RouterLink, RouterView } from 'vue-router'
 
         <nav class="site-nav" aria-label="主导航">
           <RouterLink to="/products" class="site-nav__link">产品列表</RouterLink>
-          <RouterLink to="/tutorials" class="site-nav__link">教程</RouterLink>
+          <RouterLink
+            to="/tutorials"
+            class="site-nav__link"
+            :class="{ 'router-link-active': $route.path.startsWith('/tutorials') }"
+          >
+            教程
+          </RouterLink>
           <RouterLink to="/admin" class="site-nav__admin">
             管理后台
             <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">

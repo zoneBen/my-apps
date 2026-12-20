@@ -28,8 +28,20 @@ const routes: RouteRecordRaw[] = [
       {
         path: 'tutorials',
         name: 'tutorials',
-        component: () => import('../views/public/TutorialView.vue'),
+        component: () => import('../views/public/TutorialHubView.vue'),
         meta: { title: '接入教程' },
+      },
+      {
+        path: 'tutorials/ai-publish',
+        name: 'tutorial-ai-publish',
+        component: () => import('../views/public/TutorialAiPublishView.vue'),
+        meta: { title: 'AI 助手发布教程' },
+      },
+      {
+        path: 'tutorials/client-integration',
+        name: 'tutorial-client-integration',
+        component: () => import('../views/public/TutorialClientIntegrationView.vue'),
+        meta: { title: '程序接入教程' },
       },
     ],
   },

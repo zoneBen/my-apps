@@ -431,15 +431,31 @@ test('admin links related products and external artifact links; home exposes tut
   )
   await expect(downloadLink).toHaveAttribute('target', '_blank')
 
-  // Home page links to the tutorial page with AI and client integration guides.
+  // Home page links to the tutorial hub with two separate tutorial pages.
   await page.goto('/', { waitUntil: 'networkidle' })
   await page.getByRole('link', { name: '教程', exact: true }).first().click()
   await page.waitForURL(/\/tutorials$/)
   await expect(page.locator('h1')).toHaveText('接入教程')
-  await expect(page.getByText('AI 助手发布流程').first()).toBeVisible()
-  await expect(page.getByText('软件接入流程').first()).toBeVisible()
-  await expect(page.getByText('心跳规范').first()).toBeVisible()
-  await expect(page.getByText('卸载上报规范').first()).toBeVisible()
-  await expect(page.getByText('开屏广告规范').first()).toBeVisible()
-  await expect(page.getByText('安全通知规范').first()).toBeVisible()
+  const hubCards = page.locator('.tutorial-quick--hub .quick-card')
+  await expect(hubCards).toHaveCount(2)
+
+  await hubCards.filter({ hasText: 'AI 助手发布教程' }).click()
+  await page.waitForURL(/\/tutorials\/ai-publish$/)
+  await expect(page.locator('h1')).toHaveText('AI 助手发布教程')
+  await expect(page.getByText('创建发布草稿').first()).toBeVisible()
+  await expect(page.getByText('管理员审核并发布（人工流程）').first()).toBeVisible()
+  await expect(page.locator('.tutorial-boundary')).toContainText('程序接入教程')
+
+  await page.locator('.tutorial-back').click()
+  await page.waitForURL(/\/tutorials$/)
+  await hubCards.filter({ hasText: '程序接入教程' }).click()
+  await page.waitForURL(/\/tutorials\/client-integration$/)
+  await expect(page.locator('h1')).toHaveText('程序接入教程')
+  await expect(page.getByText('心跳（POST /api/v1/client/heartbeat）').first()).toBeVisible()
+  await expect(
+    page.getByText('卸载上报（POST /api/v1/client/devices/uninstall）').first(),
+  ).toBeVisible()
+  await expect(page.getByText('开屏广告（GET /api/v1/client/splash-ad）').first()).toBeVisible()
+  await expect(page.getByText('安全通知（GET /api/v1/client/notices）').first()).toBeVisible()
+  await expect(page.locator('.tutorial-boundary')).toContainText('AI 助手发布教程')
 })
