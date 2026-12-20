@@ -180,7 +180,7 @@
 | GET | `/products` | 管理列表：`q`、`status`、`type`、`featured`、分页；含草稿/归档 |
 | POST | `/products` | 创建产品（默认 draft，自动生成 AppKey/AppSecret 与默认 `stable` 通道）；`slug` 唯一冲突返回 409 |
 | GET | `/products/{id}` | 产品完整信息（含隐藏字段；AppSecret 不回显，仅返回掩码） |
-| PUT | `/products/{id}` | 全量更新可编辑字段（不含计数、AppKey）；`related_product_ids` 可多选关联产品（双向生效，最多 50 个），详情返回 `related_products` 摘要 |
+| PUT | `/products/{id}` | 全量更新可编辑字段（不含计数、AppKey）；`related_product_ids` 可多选关联产品（单向生效，仅当前产品展示，最多 50 个），详情返回当前产品的 `related_products` 摘要 |
 | DELETE | `/products/{id}` | 归档（`status=archived`）并下架；物理删除仅允许无发布记录且无设备的草稿产品 |
 | POST | `/products/{id}/publish` | 校验至少有一个已发布版本或封面后上架为 `published`，写 `published_at` |
 | POST | `/products/{id}/unpublish` | 下架为 `draft`（保留数据） |

@@ -1308,7 +1308,7 @@ async fn related_products_and_external_artifact_links_flow() {
         product_ids[2].clone(),
     );
 
-    // Update A with duplicate B -> deduplicated, relation is symmetric.
+    // Update A with duplicate B -> deduplicated; relations are directional.
     let response = send_json(
         &app,
         Method::PUT,
@@ -1330,6 +1330,7 @@ async fn related_products_and_external_artifact_links_flow() {
     assert_eq!(related.len(), 1);
     assert_eq!(related[0]["id"], b_id);
 
+    // B does not show A unless B itself selects A.
     let response = send_json(
         &app,
         Method::GET,
@@ -1337,6 +1338,27 @@ async fn related_products_and_external_artifact_links_flow() {
         Some(&auth.cookie),
         None,
         None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let b_body = body_json(response).await;
+    assert_eq!(
+        b_body["data"]["related_products"].as_array().map(Vec::len),
+        Some(0)
+    );
+
+    // B independently selects A -> both products can point to each other.
+    let response = send_json(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/admin/products/{b_id}"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({
+            "name": "关联产品 B",
+            "type": "firmware",
+            "related_product_ids": [a_id.clone()]
+        })),
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -1373,7 +1395,7 @@ async fn related_products_and_external_artifact_links_flow() {
     .await;
     assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
-    // Replacing relations updates both sides; clearing removes them completely.
+    // Replacing A's outgoing list with C only does not affect C or B's own relation to A.
     let response = send_json(
         &app,
         Method::PUT,
@@ -1393,6 +1415,20 @@ async fn related_products_and_external_artifact_links_flow() {
     let response = send_json(
         &app,
         Method::GET,
+        &format!("/api/v1/admin/products/{c_id}"),
+        Some(&auth.cookie),
+        None,
+        None,
+    )
+    .await;
+    let c_body = body_json(response).await;
+    assert_eq!(
+        c_body["data"]["related_products"].as_array().map(Vec::len),
+        Some(0)
+    );
+    let response = send_json(
+        &app,
+        Method::GET,
         &format!("/api/v1/admin/products/{b_id}"),
         Some(&auth.cookie),
         None,
@@ -1400,10 +1436,9 @@ async fn related_products_and_external_artifact_links_flow() {
     )
     .await;
     let b_body = body_json(response).await;
-    assert_eq!(
-        b_body["data"]["related_products"].as_array().map(Vec::len),
-        Some(0)
-    );
+    assert_eq!(b_body["data"]["related_products"][0]["id"], a_id);
+
+    // Clearing A removes only A's list; B still points to A.
     let response = send_json(
         &app,
         Method::PUT,
@@ -1421,15 +1456,56 @@ async fn related_products_and_external_artifact_links_flow() {
     let response = send_json(
         &app,
         Method::GET,
-        &format!("/api/v1/admin/products/{c_id}"),
+        &format!("/api/v1/admin/products/{a_id}"),
         Some(&auth.cookie),
         None,
         None,
     )
     .await;
-    let c_body = body_json(response).await;
+    let a_body = body_json(response).await;
     assert_eq!(
-        c_body["data"]["related_products"].as_array().map(Vec::len),
+        a_body["data"]["related_products"].as_array().map(Vec::len),
+        Some(0)
+    );
+    let response = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/v1/admin/products/{b_id}"),
+        Some(&auth.cookie),
+        None,
+        None,
+    )
+    .await;
+    let b_body = body_json(response).await;
+    assert_eq!(b_body["data"]["related_products"][0]["id"], a_id);
+
+    // Clear B as well.
+    let response = send_json(
+        &app,
+        Method::PUT,
+        &format!("/api/v1/admin/products/{b_id}"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({
+            "name": "关联产品 B",
+            "type": "firmware",
+            "related_product_ids": []
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = send_json(
+        &app,
+        Method::GET,
+        &format!("/api/v1/admin/products/{b_id}"),
+        Some(&auth.cookie),
+        None,
+        None,
+    )
+    .await;
+    let b_body = body_json(response).await;
+    assert_eq!(
+        b_body["data"]["related_products"].as_array().map(Vec::len),
         Some(0)
     );
 

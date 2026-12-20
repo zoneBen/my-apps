@@ -62,6 +62,18 @@ function refresh(): void {
 
 <template>
   <div class="dashboard">
+    <div class="dashboard__top">
+      <div>
+        <div class="eyebrow">Overview</div>
+        <p class="dashboard__top-desc">实时掌握产品发布、设备在线与分发数据。</p>
+      </div>
+      <div class="dashboard__top-actions">
+        <RouterLink :to="{ name: 'admin-product-new' }" class="quick-action">新建产品</RouterLink>
+        <RouterLink :to="{ name: 'admin-categories' }" class="quick-action">产品分类</RouterLink>
+        <a href="/" target="_blank" rel="noopener" class="quick-action">查看公开站 ↗</a>
+      </div>
+    </div>
+
     <div v-if="errorText" class="error-text">{{ errorText }}</div>
 
     <div class="dashboard__stats">
@@ -137,6 +149,46 @@ function refresh(): void {
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
+}
+
+.dashboard__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.dashboard__top-desc {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--color-ink-muted);
+}
+
+.dashboard__top-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.quick-action {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(96, 165, 250, 0.2);
+  background: rgba(8, 18, 42, 0.55);
+  font-size: 12px;
+  color: #b9d6f6;
+  transition: border-color var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+
+.quick-action:hover {
+  border-color: rgba(34, 211, 238, 0.48);
+  background: rgba(34, 211, 238, 0.08);
+  color: #9ff3fc;
 }
 
 .dashboard__stats {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { useQuery } from '@tanstack/vue-query'
 import ProductCard from '../../components/ProductCard.vue'
@@ -24,6 +24,8 @@ const liked = ref(false)
 const likeCount = ref(0)
 const likePending = ref(false)
 const likeError = ref('')
+const previewImage = ref<{ url: string; alt: string } | null>(null)
+const copiedArtifactId = ref<string | null>(null)
 
 const detailQuery = useQuery({
   queryKey: computed(() => ['public', 'product', slug.value]),
@@ -40,6 +42,15 @@ const errorMessage = computed(() =>
   getErrorMessage(detailQuery.error.value ?? releasesQuery.error.value),
 )
 
+const hasHeroMedia = computed(() => Boolean(product.value?.video_url || product.value?.cover_url))
+const supportPlatforms = computed(() => {
+  const targets = new Set<string>()
+  for (const item of product.value?.releases_summary ?? []) {
+    targets.add(`${item.platform} / ${item.arch}`)
+  }
+  return [...targets].slice(0, 4)
+})
+
 watch(
   product,
   (current) => {
@@ -51,6 +62,47 @@ watch(
 )
 
 let viewTimer: number | undefined
+let copyTimer: number | undefined
+
+function closePreview(): void {
+  previewImage.value = null
+}
+
+function handlePreviewKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && previewImage.value) closePreview()
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', handlePreviewKeydown)
+})
+
+async function copyArtifactHash(artifactId: string, hash: string): Promise<void> {
+  if (!hash || typeof navigator === 'undefined' || !navigator.clipboard) return
+  try {
+    await navigator.clipboard.writeText(hash)
+    copiedArtifactId.value = artifactId
+    window.clearTimeout(copyTimer)
+    copyTimer = window.setTimeout(() => {
+      copiedArtifactId.value = null
+    }, 1600)
+  } catch {
+    // Clipboard access may be denied; keep the UI unchanged.
+  }
+}
+
+const artifactKindLabels: Record<string, string> = {
+  installer: '安装包',
+  firmware: '固件',
+  image: '镜像',
+  archive: '压缩包',
+  checksum: '校验文件',
+  signature: '签名文件',
+  other: '其他',
+}
+
+function artifactKindLabel(kind: string): string {
+  return artifactKindLabels[kind] ?? kind
+}
 
 function scheduleViewReport(targetSlug: string): void {
   window.clearTimeout(viewTimer)
@@ -85,6 +137,8 @@ watch(
 
 onBeforeUnmount(() => {
   window.clearTimeout(viewTimer)
+  window.clearTimeout(copyTimer)
+  window.removeEventListener('keydown', handlePreviewKeydown)
 })
 
 async function toggleLike(): Promise<void> {
@@ -158,7 +212,7 @@ const typeLabels: Record<string, string> = {
     <article v-else-if="product" class="detail-card">
       <RouterLink :to="{ name: 'products' }" class="detail-back">← 返回产品列表</RouterLink>
 
-      <header class="detail-hero" :class="{ 'detail-hero--with-media': Boolean(product.cover_url) }">
+      <header class="detail-hero" :class="{ 'detail-hero--with-media': hasHeroMedia }">
         <div class="detail-hero__copy">
           <div class="detail-eyebrow-row">
             <span class="detail-type-pill">{{ typeLabels[product.type] ?? product.type }}</span>
@@ -216,10 +270,25 @@ const typeLabels: Record<string, string> = {
           <div v-if="product.tags.length" class="detail-tags">
             <span v-for="tag in product.tags" :key="tag" class="detail-tag">#{{ tag }}</span>
           </div>
+
+          <div v-if="supportPlatforms.length" class="detail-support">
+            <span class="detail-support__label">支持平台</span>
+            <span v-for="target in supportPlatforms" :key="target" class="detail-support__chip">
+              {{ target }}
+            </span>
+          </div>
         </div>
 
-        <figure v-if="product.cover_url" class="detail-hero__media">
-          <img :src="product.cover_url" :alt="`${product.name} 封面`" />
+        <figure v-if="hasHeroMedia" class="detail-hero__media">
+          <video
+            v-if="product.video_url"
+            :src="product.video_url"
+            :poster="product.video_poster_url ?? product.cover_url ?? undefined"
+            controls
+            playsinline
+            preload="metadata"
+          ></video>
+          <img v-else-if="product.cover_url" :src="product.cover_url" :alt="`${product.name} 封面`" />
           <figcaption>
             <span>LATEST RELEASE</span>
             <strong>{{ product.latest_version ? `v${product.latest_version}` : 'PREVIEW' }}</strong>
@@ -229,12 +298,15 @@ const typeLabels: Record<string, string> = {
 
       <div v-if="product.gallery.length" class="detail-gallery">
         <figure v-for="(item, index) in product.gallery" :key="`${item.url}-${index}`">
-          <img
+          <button
             v-if="item.kind === 'image'"
-            :src="item.url"
-            :alt="item.alt || product.name"
-            loading="lazy"
-          />
+            type="button"
+            class="gallery-preview-btn"
+            :aria-label="`查看大图：${item.alt || product.name}`"
+            @click="previewImage = { url: item.url, alt: item.alt || product.name }"
+          >
+            <img :src="item.url" :alt="item.alt || product.name" loading="lazy" />
+          </button>
           <video
             v-else
             :src="item.url"
@@ -294,10 +366,11 @@ const typeLabels: Record<string, string> = {
           该产品尚未发布任何版本。
         </div>
         <div v-else class="release-list">
-          <article v-for="release in releases" :key="release.id" class="release-item">
+          <article v-for="(release, index) in releases" :key="release.id" class="release-item">
             <div class="release-item__head">
               <div class="release-item__title">
                 <span class="release-item__version">v{{ release.version }}</span>
+                <span v-if="index === 0" class="release-latest">最新</span>
                 <span v-if="release.title" class="release-item__name">{{ release.title }}</span>
               </div>
               <div class="release-item__meta">
@@ -340,6 +413,7 @@ const typeLabels: Record<string, string> = {
                 <div class="artifact-info">
                   <span class="artifact-name">
                     {{ artifact.name }}
+                    <span class="artifact-kind">{{ artifactKindLabel(artifact.kind) }}</span>
                     <span v-if="artifact.is_external" class="artifact-badge">外链</span>
                   </span>
                   <span class="artifact-meta">
@@ -348,7 +422,18 @@ const typeLabels: Record<string, string> = {
                     </template>
                     <template v-else>{{ formatBytes(artifact.size_bytes) }}</template>
                     · SHA-256
-                    {{ artifact.sha256 ? `${artifact.sha256.slice(0, 10)}…` : '未提供' }}
+                    <span class="artifact-hash">
+                      {{ artifact.sha256 ? `${artifact.sha256.slice(0, 10)}…` : '未提供' }}
+                      <button
+                        v-if="artifact.sha256"
+                        type="button"
+                        class="artifact-copy"
+                        :title="artifact.sha256"
+                        @click="copyArtifactHash(artifact.id, artifact.sha256)"
+                      >
+                        {{ copiedArtifactId === artifact.id ? '已复制' : '复制' }}
+                      </button>
+                    </span>
                   </span>
                 </div>
                 <span v-if="!artifact.is_external" class="artifact-count">
@@ -368,6 +453,25 @@ const typeLabels: Record<string, string> = {
         </div>
       </section>
     </article>
+
+    <div
+      v-if="previewImage"
+      class="media-lightbox"
+      role="dialog"
+      aria-modal="true"
+      aria-label="图片预览"
+      @click.self="closePreview"
+    >
+      <button
+        type="button"
+        class="media-lightbox__close"
+        aria-label="关闭预览"
+        @click="closePreview"
+      >
+        ✕
+      </button>
+      <img :src="previewImage.url" :alt="previewImage.alt" class="media-lightbox__image" />
+    </div>
   </div>
 </template>
 
@@ -487,14 +591,16 @@ const typeLabels: Record<string, string> = {
   box-shadow: 0 24px 54px rgba(0, 0, 0, 0.42), 0 0 34px rgba(34, 211, 238, 0.12);
 }
 
-.detail-hero__media img {
+.detail-hero__media img,
+.detail-hero__media video {
   width: 100%;
   height: 100%;
   object-fit: cover;
   transition: transform var(--duration-slow) var(--ease-out);
+  background: #050d22;
 }
 
-.detail-hero__media:hover img {
+.detail-hero__media img:hover {
   transform: scale(1.03);
 }
 
@@ -572,6 +678,32 @@ const typeLabels: Record<string, string> = {
   background: rgba(34, 211, 238, 0.06);
 }
 
+.detail-support {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.detail-support__label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--color-ink-faint);
+}
+
+.detail-support__chip {
+  padding: 3px 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(96, 165, 250, 0.2);
+  background: rgba(11, 24, 54, 0.56);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: #a8c4ea;
+}
+
 .detail-gallery {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
@@ -593,6 +725,76 @@ const typeLabels: Record<string, string> = {
   width: 100%;
   aspect-ratio: 16 / 10;
   object-fit: cover;
+}
+
+.gallery-preview-btn {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: zoom-in;
+}
+
+.gallery-preview-btn img {
+  transition: transform var(--duration-normal) var(--ease-out);
+}
+
+.gallery-preview-btn:hover img {
+  transform: scale(1.025);
+}
+
+.media-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+  background: rgba(2, 6, 18, 0.86);
+  backdrop-filter: blur(10px);
+  animation: lightbox-in 0.18s var(--ease-out) both;
+}
+
+.media-lightbox__image {
+  max-width: min(1200px, 92vw);
+  max-height: 88vh;
+  width: auto;
+  height: auto;
+  border-radius: 16px;
+  border: 1px solid rgba(103, 232, 249, 0.24);
+  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.65), 0 0 48px rgba(34, 211, 238, 0.12);
+  object-fit: contain;
+}
+
+.media-lightbox__close {
+  position: absolute;
+  top: 22px;
+  right: 24px;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1px solid rgba(103, 232, 249, 0.28);
+  background: rgba(8, 18, 42, 0.82);
+  color: #d6f6ff;
+  font-size: 15px;
+  cursor: pointer;
+  transition: border-color var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out);
+}
+
+.media-lightbox__close:hover {
+  border-color: rgba(34, 211, 238, 0.62);
+  background: rgba(14, 30, 66, 0.9);
+}
+
+@keyframes lightbox-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 .detail-section {
@@ -706,6 +908,17 @@ const typeLabels: Record<string, string> = {
   font-weight: 700;
   color: #9ff3fc;
   text-shadow: 0 0 18px rgba(34, 211, 238, 0.35);
+}
+
+.release-latest {
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(52, 211, 153, 0.32);
+  background: rgba(52, 211, 153, 0.1);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  color: #6ee7b7;
 }
 
 .release-item__name {
@@ -823,6 +1036,17 @@ const typeLabels: Record<string, string> = {
   word-break: break-all;
 }
 
+.artifact-kind {
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(96, 165, 250, 0.22);
+  background: rgba(96, 165, 250, 0.08);
+  color: #a8c4ea;
+  font-family: var(--font-body);
+  font-size: 10px;
+  letter-spacing: 0.02em;
+}
+
 .artifact-badge {
   padding: 1px 6px;
   border-radius: 5px;
@@ -838,6 +1062,29 @@ const typeLabels: Record<string, string> = {
   font-family: var(--font-mono);
   font-size: 10px;
   color: #6d85aa;
+}
+
+.artifact-hash {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.artifact-copy {
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(34, 211, 238, 0.22);
+  background: rgba(34, 211, 238, 0.06);
+  color: #8eedfa;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  cursor: pointer;
+  transition: border-color var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out);
+}
+
+.artifact-copy:hover {
+  border-color: rgba(34, 211, 238, 0.52);
+  background: rgba(34, 211, 238, 0.14);
 }
 
 .artifact-count {

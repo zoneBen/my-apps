@@ -2,6 +2,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import {
   ElButton,
+  ElDialog,
   ElInput,
   ElOption,
   ElPagination,
@@ -24,6 +25,13 @@ const items = ref<AuditItem[]>([])
 const total = ref(0)
 const loading = ref(false)
 const errorText = ref('')
+const detailVisible = ref(false)
+const selectedItem = ref<AuditItem | null>(null)
+
+function openDetail(item: AuditItem): void {
+  selectedItem.value = item
+  detailVisible.value = true
+}
 
 const actorLabels: Record<string, string> = {
   admin: '管理员',
@@ -98,7 +106,14 @@ onMounted(() => {
           </span>
         </template>
       </ElTableColumn>
-      <ElTableColumn prop="summary" label="摘要" min-width="220" />
+      <ElTableColumn prop="summary" label="摘要" min-width="220" show-overflow-tooltip />
+      <ElTableColumn label="操作" width="80" fixed="right">
+        <template #default="{ row }">
+          <ElButton size="small" link type="primary" @click="openDetail(row as AuditItem)">
+            详情
+          </ElButton>
+        </template>
+      </ElTableColumn>
     </ElTable>
 
     <div style="display: flex; justify-content: flex-end; margin-top: 16px">
@@ -111,6 +126,46 @@ onMounted(() => {
         @current-change="load"
       />
     </div>
+
+    <ElDialog v-model="detailVisible" title="审计详情" width="620px">
+      <div v-if="selectedItem" class="audit-detail">
+        <div class="audit-detail__grid">
+          <div>
+            <span class="eyebrow">时间</span>
+            <strong>{{ formatDateTime(selectedItem.created_at) }}</strong>
+          </div>
+          <div>
+            <span class="eyebrow">操作者</span>
+            <strong>{{ actorLabels[selectedItem.actor_type] ?? selectedItem.actor_type }}</strong>
+          </div>
+          <div>
+            <span class="eyebrow">动作</span>
+            <strong>{{ selectedItem.action }}</strong>
+          </div>
+          <div>
+            <span class="eyebrow">资源</span>
+            <strong>
+              {{ selectedItem.resource_type }}
+              <template v-if="selectedItem.resource_id">
+                #{{ selectedItem.resource_id }}
+              </template>
+            </strong>
+          </div>
+        </div>
+        <div class="audit-detail__summary">
+          <span class="eyebrow">摘要</span>
+          <p>{{ selectedItem.summary }}</p>
+        </div>
+        <div>
+          <span class="eyebrow">附加详情</span>
+          <pre v-if="selectedItem.detail !== null && selectedItem.detail !== undefined" class="audit-detail__json">{{ JSON.stringify(selectedItem.detail, null, 2) }}</pre>
+          <p v-else class="muted audit-detail__empty">该记录没有附加详情。</p>
+        </div>
+      </div>
+      <template #footer>
+        <ElButton type="primary" @click="detailVisible = false">关闭</ElButton>
+      </template>
+    </ElDialog>
   </div>
 </template>
 
@@ -119,5 +174,69 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.audit-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.audit-detail__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.audit-detail__grid > div,
+.audit-detail__summary {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(96, 165, 250, 0.14);
+  background: rgba(6, 14, 34, 0.46);
+}
+
+.audit-detail__grid strong {
+  font-size: 13px;
+  font-weight: 500;
+  color: #dcecff;
+  word-break: break-all;
+}
+
+.audit-detail__summary p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: #b7cbea;
+}
+
+.audit-detail__json {
+  margin: 8px 0 0;
+  padding: 12px 14px;
+  max-height: 300px;
+  overflow: auto;
+  border-radius: 12px;
+  border: 1px solid rgba(96, 165, 250, 0.16);
+  background: rgba(2, 8, 20, 0.72);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: #cfe9ff;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.audit-detail__empty {
+  margin: 8px 0 0;
+  font-size: 13px;
+}
+
+@media (max-width: 640px) {
+  .audit-detail__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

@@ -39,7 +39,7 @@ erDiagram
 
 说明：`release_artifacts`（上传文件制品）、`product_media`、`splash_ads` 通过 `file_id` 引用 `files`，外部链接制品使用 `external_url`；同一文件可被多处引用，删除文件前需检查引用（或由孤儿清理任务处理）。
 
-**产品关联（`product_relations`）**：产品之间为多对多对称关联（例如固件关联镜像、镜像关联多个刷机工具）。表结构为 `(product_id, related_product_id, created_at)` 复合主键，并约束 `product_id <> related_product_id`；写入时双向各存一行，更新某产品的关联时清除所有涉及它的双向关系后重建。管理端返回全部关联产品，公开详情仅返回状态为 `published` 的关联产品。
+**产品关联（`product_relations`）**：产品之间为多对多**单向**关联（例如 APP 关联其运行的固件，固件不会因此反向展示所有 APP；一个产品可关联多个产品，也可被多个产品关联）。表结构为 `(product_id, related_product_id, created_at)` 复合主键，并约束 `product_id <> related_product_id`；每行表示 `product_id` 的公开详情页展示 `related_product_id`，更新某产品的关联时仅重建该产品的出向关系。管理端返回当前产品的全部出向关联产品，公开详情仅返回其中状态为 `published` 的产品。
 
 ## 3. 类型约定
 

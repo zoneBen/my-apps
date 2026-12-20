@@ -419,8 +419,11 @@ test('admin links related products and external artifact links; home exposes tut
   await page.goto('/products/rel-fw', { waitUntil: 'networkidle' })
   await expect(page.locator('.related-grid')).toContainText('关联镜像')
 
-  // Public image detail exposes the external link artifact.
+  // Relations are directional: the image detail does not show the firmware.
   await page.goto('/products/rel-image', { waitUntil: 'networkidle' })
+  await expect(page.locator('.related-grid')).toHaveCount(0)
+
+  // Public image detail exposes the external link artifact.
   const downloadLink = page.locator('.artifact-list a', { hasText: '下载' })
   await expect(downloadLink).toHaveAttribute(
     'href',

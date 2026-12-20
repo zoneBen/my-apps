@@ -48,6 +48,8 @@ const categories = ref<Category[]>([])
 const productOptions = ref<AdminProductListItem[]>([])
 const status = ref('draft')
 const coverUrl = ref<string | null>(null)
+const videoUrl = ref<string | null>(null)
+const videoPosterUrl = ref<string | null>(null)
 const mediaList = ref<EditableMedia[]>([])
 
 const form = reactive({
@@ -61,6 +63,8 @@ const form = reactive({
   featured: false,
   featured_rank: 0,
   cover_file_id: null as string | null,
+  video_file_id: null as string | null,
+  video_poster_file_id: null as string | null,
   relatedProductIds: [] as string[],
 })
 
@@ -97,8 +101,12 @@ function resetForm(): void {
   form.featured = false
   form.featured_rank = 0
   form.cover_file_id = null
+  form.video_file_id = null
+  form.video_poster_file_id = null
   form.relatedProductIds = []
   coverUrl.value = null
+  videoUrl.value = null
+  videoPosterUrl.value = null
   mediaList.value = []
   status.value = 'draft'
   errorText.value = ''
@@ -140,8 +148,12 @@ async function loadProduct(): Promise<void> {
     form.featured = product.featured
     form.featured_rank = product.featured_rank
     form.cover_file_id = product.cover_file_id
+    form.video_file_id = product.video_file_id
+    form.video_poster_file_id = product.video_poster_file_id
     form.relatedProductIds = product.related_products.map((item) => item.id)
     coverUrl.value = product.cover_url
+    videoUrl.value = product.video_url
+    videoPosterUrl.value = product.video_poster_url
     status.value = product.status
     mediaList.value = product.media.map((item) => ({
       file_id: item.file_id,
@@ -182,6 +194,26 @@ function onCoverUploaded(file: FileDto): void {
 function clearCover(): void {
   form.cover_file_id = null
   coverUrl.value = null
+}
+
+function onVideoUploaded(file: FileDto): void {
+  form.video_file_id = file.id
+  videoUrl.value = file.url
+}
+
+function clearVideo(): void {
+  form.video_file_id = null
+  videoUrl.value = null
+}
+
+function onVideoPosterUploaded(file: FileDto): void {
+  form.video_poster_file_id = file.id
+  videoPosterUrl.value = file.url
+}
+
+function clearVideoPoster(): void {
+  form.video_poster_file_id = null
+  videoPosterUrl.value = null
 }
 
 function onGalleryUploaded(file: FileDto): void {
@@ -230,6 +262,8 @@ async function save(): Promise<void> {
       featured: form.featured,
       featured_rank: form.featured_rank ?? 0,
       cover_file_id: form.cover_file_id,
+      video_file_id: form.video_file_id,
+      video_poster_file_id: form.video_poster_file_id,
       media,
       related_product_ids: [...form.relatedProductIds],
     }
@@ -264,6 +298,15 @@ async function save(): Promise<void> {
         </div>
       </div>
       <div class="edit-actions">
+        <a
+          v-if="!isNew && status === 'published'"
+          :href="`/products/${form.slug}`"
+          target="_blank"
+          rel="noopener"
+          class="public-link"
+        >
+          查看公开页 ↗
+        </a>
         <RouterLink
           v-if="!isNew"
           :to="{ name: 'admin-product-releases', params: { id: productId } }"
@@ -367,7 +410,7 @@ async function save(): Promise<void> {
             <div>
               <h3>关联产品</h3>
               <p class="muted panel-desc">
-                可多选关联产品，例如固件关联镜像、镜像关联多个刷机工具；关联关系双向生效，并展示在公开详情页。
+                可多选关联产品；关联单向生效，仅在当前产品的公开详情页展示。例如 APP 关联其运行的固件，固件不会反向展示所有 APP。
               </p>
             </div>
             <span v-if="form.relatedProductIds.length" class="related-count">
@@ -404,7 +447,7 @@ async function save(): Promise<void> {
         </section>
 
         <section class="panel-card">
-          <h3>封面与图库</h3>
+          <h3>封面、主视频与图库</h3>
           <div class="cover-row">
             <div class="cover-preview">
               <img v-if="coverUrl" :src="coverUrl" alt="封面预览" />
@@ -415,13 +458,61 @@ async function save(): Promise<void> {
               <ElButton v-if="form.cover_file_id" size="small" link type="danger" @click="clearCover">
                 移除封面
               </ElButton>
-              <p class="muted" style="font-size: 12px; margin: 4px 0 0">
-                推荐 PNG / JPEG / WebP 位图；文件上传完成后会自动回填到表单。
+              <p class="muted media-hint">
+                推荐 PNG / JPEG / WebP 位图；详情页无主视频时展示封面，并作为列表占位图。
               </p>
             </div>
           </div>
 
-          <h4 style="margin: 20px 0 8px">图库</h4>
+          <h4 class="media-title">主视频（可选）</h4>
+          <div class="cover-row">
+            <div class="video-preview">
+              <video
+                v-if="videoUrl"
+                :src="videoUrl"
+                :poster="videoPosterUrl ?? undefined"
+                controls
+                playsinline
+                preload="metadata"
+              ></video>
+              <span v-else class="muted">暂无主视频</span>
+            </div>
+            <div class="cover-actions">
+              <div class="media-actions">
+                <FileUploader purpose="video" accept="video/*" label="上传主视频" @uploaded="onVideoUploaded" />
+                <ElButton
+                  v-if="form.video_file_id"
+                  size="small"
+                  link
+                  type="danger"
+                  @click="clearVideo"
+                >
+                  移除主视频
+                </ElButton>
+              </div>
+              <p class="muted media-hint">支持 MP4 / WebM；有主视频时公开详情页优先展示视频。</p>
+              <div class="media-actions media-actions--poster">
+                <FileUploader
+                  purpose="image"
+                  accept="image/*"
+                  label="上传视频封面"
+                  @uploaded="onVideoPosterUploaded"
+                />
+                <ElButton
+                  v-if="form.video_poster_file_id"
+                  size="small"
+                  link
+                  type="danger"
+                  @click="clearVideoPoster"
+                >
+                  移除视频封面
+                </ElButton>
+              </div>
+              <p class="muted media-hint">视频封面用于首帧与海报占位（可选），建议与视频同比例。</p>
+            </div>
+          </div>
+
+          <h4 class="media-title">图库</h4>
           <div v-if="mediaList.length" class="gallery-grid">
             <div v-for="(item, index) in mediaList" :key="`${item.file_id}-${index}`" class="gallery-item">
               <img :src="item.url" :alt="item.alt_text || '图库图片'" />
@@ -620,6 +711,66 @@ async function save(): Promise<void> {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.video-preview {
+  width: 260px;
+  aspect-ratio: 16 / 10;
+  border: 1px dashed rgba(96, 165, 250, 0.32);
+  border-radius: 12px;
+  background: rgba(6, 14, 34, 0.62);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.video-preview video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #050d22;
+}
+
+.media-title {
+  margin: 22px 0 10px;
+}
+
+.media-hint {
+  font-size: 12px;
+  line-height: 1.65;
+  margin: 6px 0 0;
+}
+
+.media-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.media-actions--poster {
+  margin-top: 12px;
+}
+
+.public-link {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(34, 211, 238, 0.24);
+  background: rgba(34, 211, 238, 0.06);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: #8eedfa;
+  transition: border-color var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out);
+}
+
+.public-link:hover {
+  border-color: rgba(34, 211, 238, 0.55);
+  background: rgba(34, 211, 238, 0.12);
 }
 
 .cover-actions {

@@ -224,7 +224,10 @@ pub async fn list_published_related_products<E: DbAccess + ?Sized>(
     rows.into_iter().map(map_product).collect()
 }
 
-/// Replace all symmetric relations involving `product_id`.
+/// Replace outgoing relations for `product_id`.
+///
+/// Relations are directional: only this product shows the selected related
+/// products; other products pointing to `product_id` are left untouched.
 pub async fn replace_product_relations<E: DbAccess + ?Sized>(
     exec: &mut E,
     product_id: &str,
@@ -232,8 +235,8 @@ pub async fn replace_product_relations<E: DbAccess + ?Sized>(
     now: i64,
 ) -> Result<(), DbError> {
     exec.execute(
-        "DELETE FROM product_relations WHERE product_id = ? OR related_product_id = ?",
-        &[DbValue::text(product_id), DbValue::text(product_id)],
+        "DELETE FROM product_relations WHERE product_id = ?",
+        &[DbValue::text(product_id)],
     )
     .await?;
     let mut seen: Vec<&str> = Vec::new();
@@ -248,16 +251,6 @@ pub async fn replace_product_relations<E: DbAccess + ?Sized>(
             &[
                 DbValue::text(product_id),
                 DbValue::text(related_id),
-                DbValue::int(now),
-            ],
-        )
-        .await?;
-        exec.execute(
-            "INSERT INTO product_relations (product_id, related_product_id, created_at) \
-             VALUES (?, ?, ?)",
-            &[
-                DbValue::text(related_id),
-                DbValue::text(product_id),
                 DbValue::int(now),
             ],
         )
