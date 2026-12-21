@@ -4,8 +4,8 @@
 use apphub_db::models::{Product, ProductFilter};
 use apphub_db::{now_ms, repo, Database};
 use axum::extract::{Extension, Path, Query, State};
-use axum::http::HeaderMap;
-use axum::response::Response;
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
@@ -38,6 +38,80 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/v1/public/categories", get(list_categories))
         .route("/api/v1/public/files/{id}", get(public_file))
+        .route("/robots.txt", get(robots_txt))
+        .route("/sitemap.xml", get(sitemap_xml))
+}
+
+fn site_base_url(state: &AppState, headers: &HeaderMap) -> String {
+    let configured = state.public_base_url.trim_end_matches('/');
+    if !configured.is_empty() {
+        return configured.to_owned();
+    }
+    let host = headers
+        .get("host")
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or("localhost");
+    format!("http://{host}")
+}
+
+fn xml_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+async fn robots_txt(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let base = site_base_url(&state, &headers);
+    let body = format!(
+        "User-agent: *\nAllow: /\nDisallow: /admin\nSitemap: {}/sitemap.xml\n",
+        base
+    );
+    let mut response = (StatusCode::OK, body).into_response();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; charset=utf-8"),
+    );
+    response
+}
+
+async fn sitemap_xml(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    let base = site_base_url(&state, &headers);
+    let mut db = state.db.clone();
+    let products = repo::products::list_public_product_sitemap(&mut db)
+        .await
+        .map_err(ApiError::from_db)?;
+    let mut xml = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n",
+    );
+    for path in ["/", "/products"] {
+        xml.push_str(&format!(
+            "  <url><loc>{}{}</loc></url>\n",
+            xml_escape(&base),
+            path
+        ));
+    }
+    for (slug, updated_at) in products {
+        let loc = format!("{}/products/{}", base, slug);
+        let escaped_loc = xml_escape(&loc);
+        match updated_at {
+            Some(ms) => xml.push_str(&format!(
+                "  <url><loc>{escaped_loc}</loc><lastmod>{ms}</lastmod></url>\n"
+            )),
+            None => xml.push_str(&format!("  <url><loc>{escaped_loc}</loc></url>\n")),
+        }
+    }
+    xml.push_str("</urlset>\n");
+    let mut response = (StatusCode::OK, xml).into_response();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/xml; charset=utf-8"),
+    );
+    Ok(response)
 }
 
 #[derive(Debug, Deserialize)]
@@ -331,6 +405,7 @@ pub struct PublicArtifactDto {
 #[derive(Debug, Serialize)]
 pub struct PublicReleaseDto {
     pub id: String,
+    pub channel: String,
     pub version: String,
     pub platform: String,
     pub arch: String,
@@ -372,8 +447,14 @@ async fn product_releases(
         let artifacts = repo::releases::list_artifacts(&mut db, &release.id)
             .await
             .map_err(ApiError::from_db)?;
+        let channel = repo::channels::get_channel(&mut db, &release.channel_id)
+            .await
+            .map_err(ApiError::from_db)?
+            .map(|channel| channel.slug)
+            .unwrap_or_default();
         items.push(PublicReleaseDto {
             id: release.id,
+            channel,
             version: release.version,
             platform: release.platform,
             arch: release.arch,

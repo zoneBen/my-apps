@@ -100,11 +100,52 @@ function refresh(): void {
         <ElButton size="small" @click="refresh">立即刷新</ElButton>
       </div>
 
+      <div v-if="!(live?.items ?? []).length" class="live-empty muted">暂无产品</div>
+
+      <div class="live-mobile-list">
+        <article
+          v-for="row in live?.items ?? []"
+          :key="row.product_id"
+          class="live-mobile-card"
+        >
+          <div class="live-mobile-card__head">
+            <div>
+              <strong>{{ row.name }}</strong>
+              <div class="muted">{{ row.slug }}</div>
+            </div>
+            <ElTag :type="statusTypes[row.status] ?? 'info'" size="small">
+              {{ statusLabels[row.status] ?? row.status }}
+            </ElTag>
+          </div>
+          <div class="live-mobile-card__metrics">
+            <span>在线 <strong>{{ row.online }}</strong></span>
+            <span>安装 <strong>{{ row.installed }}</strong></span>
+            <span>累计安装 <strong>{{ row.total_installs }}</strong></span>
+            <span>卸载 <strong>{{ row.total_uninstalls }}</strong></span>
+          </div>
+          <div class="live-mobile-card__actions">
+            <RouterLink
+              :to="{ name: 'admin-product-metrics', params: { id: row.product_id } }"
+              class="mobile-link"
+            >
+              趋势指标
+            </RouterLink>
+            <RouterLink
+              :to="{ name: 'admin-product-devices', params: { id: row.product_id } }"
+              class="mobile-link"
+            >
+              设备
+            </RouterLink>
+          </div>
+        </article>
+      </div>
+
       <ElTable
         v-loading="liveQuery.isPending.value"
         :data="live?.items ?? []"
         size="small"
         empty-text="暂无产品"
+        class="live-table"
       >
         <ElTableColumn label="产品" min-width="180">
           <template #default="{ row }">
@@ -252,5 +293,119 @@ function refresh(): void {
   color: var(--el-color-primary);
   font-size: 12px;
   margin-right: 10px;
+}
+
+.live-mobile-list {
+  display: none;
+}
+
+.live-empty {
+  display: none;
+  padding: 24px 0;
+  text-align: center;
+  font-size: 13px;
+}
+
+@media (max-width: 640px) {
+  .dashboard__stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .dashboard__tile {
+    padding: 12px;
+  }
+
+  .dashboard__tile strong {
+    font-size: 20px;
+  }
+
+  .dashboard__top {
+    align-items: flex-start;
+  }
+
+  .dashboard__top-actions {
+    width: 100%;
+  }
+
+  .quick-action {
+    min-height: 44px;
+    flex: 1;
+    justify-content: center;
+  }
+
+  .live-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .live-head .el-button {
+    min-height: 44px;
+  }
+
+  .live-table {
+    display: none;
+  }
+
+  .live-empty {
+    display: block;
+  }
+
+  .live-mobile-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .live-mobile-card {
+    padding: 12px;
+    border-radius: 14px;
+    border: 1px solid rgba(96, 165, 250, 0.16);
+    background: rgba(8, 18, 42, 0.5);
+  }
+
+  .live-mobile-card__head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .live-mobile-card__head .muted {
+    font-size: 12px;
+  }
+
+  .live-mobile-card__metrics {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    margin-top: 10px;
+    font-size: 12px;
+    color: var(--color-ink-muted);
+  }
+
+  .live-mobile-card__metrics strong {
+    font-family: var(--font-mono);
+    color: #eafcff;
+  }
+
+  .live-mobile-card__actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  .mobile-link {
+    min-height: 44px;
+    flex: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 10px;
+    border: 1px solid rgba(96, 165, 250, 0.2);
+    background: rgba(8, 18, 42, 0.55);
+    font-size: 13px;
+    color: #8eedfa;
+  }
 }
 </style>

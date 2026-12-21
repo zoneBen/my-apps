@@ -600,6 +600,16 @@ async fn ai_upload_draft_human_publish_and_idempotency_flow() {
     assert_eq!(doc["openapi"], "3.1.0");
     assert!(doc["paths"]["/api/v1/open/products"]["post"].is_object());
     assert!(doc["paths"]["/api/v1/open/uploads"]["post"].is_object());
+    assert!(doc["paths"]["/api/v1/open/products/{id}/publish"]["post"].is_object());
+    assert!(doc["components"]["schemas"]["ProductCreate"].is_object());
+    assert!(doc["components"]["schemas"]["ReleaseCreate"].is_object());
+    assert!(doc["components"]["schemas"]["ErrorResponse"].is_object());
+    assert!(
+        doc["paths"]["/api/v1/open/products"]["post"]["responses"]["200"]["content"].is_object()
+    );
+    assert!(
+        doc["paths"]["/api/v1/open/products/{id}"]["put"]["requestBody"]["content"].is_object()
+    );
 
     // Idempotent product creation.
     let create_body = json!({

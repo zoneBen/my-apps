@@ -2,6 +2,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import {
   ElButton,
+  ElDatePicker,
   ElDialog,
   ElInput,
   ElOption,
@@ -11,22 +12,78 @@ import {
   ElTableColumn,
   ElTag,
 } from 'element-plus'
-import { listAuditLogs, type AuditItem } from '../../api/admin'
+import { auditExportUrl, listAuditLogs, type AuditItem } from '../../api/admin'
 import { getErrorMessage } from '../../api/http'
 import { formatDateTime } from '../../utils/format'
+
+const commonActions = [
+  'auth.login',
+  'auth.login_failed',
+  'auth.password.change',
+  'auth.mfa.enable',
+  'auth.mfa.disable',
+  'product.create',
+  'product.update',
+  'product.publish',
+  'product.unpublish',
+  'product.archive',
+  'product.featured',
+  'category.create',
+  'category.update',
+  'category.delete',
+  'release.create',
+  'release.update',
+  'release.delete',
+  'release.publish',
+  'release.yank',
+  'release.artifact.add',
+  'release.artifact.delete',
+  'channel.create',
+  'channel.update',
+  'channel.delete',
+  'api_key.create',
+  'api_key.update',
+  'api_key.revoke',
+  'settings.update',
+]
+const resourceTypes = ['admin', 'product', 'release', 'category', 'channel', 'api_key', 'settings']
 
 const filters = reactive({
   action: '',
   actor_type: '',
+  resource_type: '',
+  actor_id: '',
   page: 1,
   page_size: 20,
 })
+const dateRange = ref<[string, string] | null>(null)
 const items = ref<AuditItem[]>([])
 const total = ref(0)
 const loading = ref(false)
 const errorText = ref('')
 const detailVisible = ref(false)
 const selectedItem = ref<AuditItem | null>(null)
+
+function dayBoundary(date: string, endOfDay: boolean): number | undefined {
+  const parts = date.split('-').map(Number)
+  if (parts.length !== 3 || parts.some((part) => !Number.isFinite(part))) return undefined
+  const [year, month, day] = parts as [number, number, number]
+  if (endOfDay) return new Date(year, month - 1, day, 23, 59, 59, 999).getTime()
+  return new Date(year, month - 1, day, 0, 0, 0, 0).getTime()
+}
+
+function currentQuery() {
+  const from = dateRange.value?.[0] ? dayBoundary(dateRange.value[0], false) : undefined
+  const to = dateRange.value?.[1] ? dayBoundary(dateRange.value[1], true) : undefined
+  return {
+    action: filters.action.trim() || undefined,
+    actor_type: filters.actor_type || undefined,
+    resource_type: filters.resource_type || undefined,
+    actor_id: filters.actor_id.trim() || undefined,
+    from,
+    to,
+  }
+}
 
 function openDetail(item: AuditItem): void {
   selectedItem.value = item
@@ -44,8 +101,7 @@ async function load(): Promise<void> {
   errorText.value = ''
   try {
     const result = await listAuditLogs({
-      action: filters.action.trim() || undefined,
-      actor_type: filters.actor_type || undefined,
+      ...currentQuery(),
       page: filters.page,
       page_size: filters.page_size,
     })
@@ -63,6 +119,15 @@ function search(): void {
   void load()
 }
 
+function exportCsv(): void {
+  const link = document.createElement('a')
+  link.href = auditExportUrl(currentQuery())
+  link.download = 'audit-logs.csv'
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+}
+
 onMounted(() => {
   void load()
 })
@@ -70,21 +135,63 @@ onMounted(() => {
 
 <template>
   <div class="audit-page">
-    <div class="toolbar">
-      <ElInput
+    <div class="toolbar audit-toolbar">
+      <ElSelect
         v-model="filters.action"
-        placeholder="按动作筛选，如 product.create"
+        placeholder="动作（可选择或输入）"
         clearable
-        style="width: 240px"
-        @keyup.enter="search"
-      />
-      <ElSelect v-model="filters.actor_type" placeholder="操作者类型" clearable style="width: 150px">
+        filterable
+        allow-create
+        default-first-option
+        style="width: 230px"
+        @change="search"
+      >
+        <ElOption v-for="action in commonActions" :key="action" :label="action" :value="action" />
+      </ElSelect>
+      <ElSelect
+        v-model="filters.actor_type"
+        placeholder="操作者类型"
+        clearable
+        style="width: 140px"
+        @change="search"
+      >
         <ElOption label="管理员" value="admin" />
         <ElOption label="API Key" value="api_key" />
         <ElOption label="系统" value="system" />
       </ElSelect>
+      <ElSelect
+        v-model="filters.resource_type"
+        placeholder="资源类型"
+        clearable
+        style="width: 140px"
+        @change="search"
+      >
+        <ElOption
+          v-for="resource in resourceTypes"
+          :key="resource"
+          :label="resource"
+          :value="resource"
+        />
+      </ElSelect>
+      <ElInput
+        v-model="filters.actor_id"
+        placeholder="操作者 ID"
+        clearable
+        style="width: 180px"
+        @keyup.enter="search"
+      />
+      <ElDatePicker
+        v-model="dateRange"
+        type="daterange"
+        value-format="YYYY-MM-DD"
+        start-placeholder="开始日期"
+        end-placeholder="结束日期"
+        style="width: 240px"
+        @change="search"
+      />
       <ElButton type="primary" @click="search">查询</ElButton>
       <ElButton @click="load">刷新</ElButton>
+      <ElButton @click="exportCsv">导出 CSV</ElButton>
     </div>
 
     <div v-if="errorText" class="error-text" style="margin-bottom: 12px">{{ errorText }}</div>
@@ -174,6 +281,10 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.audit-toolbar {
+  flex-wrap: wrap;
 }
 
 .audit-detail {

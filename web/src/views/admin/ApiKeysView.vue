@@ -30,6 +30,7 @@ import { formatDateTime } from '../../utils/format'
 const allScopes = [
   { value: 'products:read', label: 'products:read · 读取产品（含草稿）' },
   { value: 'products:write', label: 'products:write · 创建/更新产品草稿' },
+  { value: 'products:publish', label: 'products:publish · 产品上架（草稿 / 已归档恢复发布）' },
   { value: 'channels:write', label: 'channels:write · 管理升级通道' },
   { value: 'uploads:write', label: 'uploads:write · 上传文件与制品' },
   { value: 'releases:read', label: 'releases:read · 读取发布与制品' },
@@ -52,6 +53,7 @@ const presets: Record<string, string[]> = {
   publish: [
     'products:read',
     'products:write',
+    'products:publish',
     'channels:write',
     'uploads:write',
     'releases:read',
@@ -204,8 +206,8 @@ async function revoke(key: ApiKeyItem): Promise<void> {
     <div class="hint-box">
       供 AI 助手、CI 或脚本通过 <code>Authorization: Bearer ahk_…</code> 调用
       <code>/api/v1/open/*</code>。默认推荐“仅草稿”模板：AI 可创建产品草稿、上传制品与发布草稿，
-      由管理员审核发布；如需全自动发布请显式授予 <code>releases:publish</code>。
-      密钥明文仅在创建时显示一次。
+      由管理员审核发布；如需全自动发布请显式授予 <code>releases:publish</code>（版本发布/撤回）与
+      <code>products:publish</code>（产品上架）。密钥明文仅在创建时显示一次。
     </div>
 
     <div v-if="errorText" class="error-text">{{ errorText }}</div>
@@ -224,7 +226,7 @@ async function revoke(key: ApiKeyItem): Promise<void> {
               v-for="scope in row.scopes"
               :key="scope"
               size="small"
-              :type="scope === 'releases:publish' ? 'warning' : 'info'"
+              :type="['releases:publish', 'products:publish'].includes(scope) ? 'warning' : 'info'"
             >
               {{ scope }}
             </ElTag>
@@ -271,7 +273,7 @@ async function revoke(key: ApiKeyItem): Promise<void> {
         <ElFormItem label="权限模板">
           <ElRadioGroup v-model="form.preset">
             <ElRadio value="draft">AI 上传（仅草稿，推荐）</ElRadio>
-            <ElRadio value="publish">AI 上传并可发布</ElRadio>
+            <ElRadio value="publish">AI 上传并可发布（版本发布 + 产品上架）</ElRadio>
             <ElRadio value="readonly">只读监控</ElRadio>
             <ElRadio value="custom">自定义</ElRadio>
           </ElRadioGroup>

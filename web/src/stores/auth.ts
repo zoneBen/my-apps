@@ -38,10 +38,10 @@ export const useAuthStore = defineStore('auth', {
       }
       return this.isAuthenticated
     },
-    async login(username: string, password: string): Promise<void> {
+    async login(username: string, password: string, totpCode?: string): Promise<void> {
       const { data } = await apiRequest<AuthResponse>('/api/v1/admin/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ username, password, totp_code: totpCode || undefined }),
       })
       this.admin = data.admin
       this.csrfToken = data.csrf_token

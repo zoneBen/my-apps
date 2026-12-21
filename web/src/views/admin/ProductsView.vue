@@ -156,7 +156,72 @@ async function archive(row: AdminProductListItem): Promise<void> {
 
     <div v-if="isError" class="error-text" style="margin-bottom: 12px">{{ errorText }}</div>
 
-    <ElTable v-loading="isPending" :data="items" border stripe empty-text="暂无产品">
+    <div v-if="!isPending && !isError && !items.length" class="empty-state">
+      <strong>暂无产品</strong>
+      点击右上角“新建产品”创建第一个软件资产。
+    </div>
+
+    <div class="product-mobile-list">
+      <article v-for="row in items" :key="row.id" class="product-mobile-card">
+        <div class="product-mobile-card__head">
+          <div class="product-cell__cover">
+            <img v-if="row.cover_url" :src="row.cover_url" :alt="row.name" />
+            <span v-else>{{ row.name.slice(0, 1) }}</span>
+          </div>
+          <div class="product-mobile-card__title">
+            <strong>{{ row.name }}</strong>
+            <span class="muted">{{ row.slug }}</span>
+          </div>
+          <ElTag :type="statusTypes[row.status] ?? 'info'" size="small">
+            {{ statusLabels[row.status] ?? row.status }}
+          </ElTag>
+        </div>
+        <div class="product-mobile-card__meta">
+          <span>{{ typeLabels[row.type] ?? row.type }}</span>
+          <span v-if="row.featured">优秀</span>
+          <span v-if="row.hidden">隐藏</span>
+          <span>♥ {{ row.like_count }}</span>
+          <span>◉ {{ row.view_count }}</span>
+          <span>↓ {{ row.download_count }}</span>
+        </div>
+        <div class="product-mobile-card__actions">
+          <ElButton
+            class="mobile-action"
+            type="primary"
+            plain
+            @click="goEdit(row)"
+          >
+            编辑
+          </ElButton>
+          <ElButton
+            class="mobile-action"
+            type="primary"
+            :loading="busyId === row.id"
+            @click="togglePublish(row)"
+          >
+            {{
+              row.status === 'published'
+                ? '下架'
+                : row.status === 'archived'
+                  ? '重新发布'
+                  : '发布'
+            }}
+          </ElButton>
+          <ElButton
+            v-if="row.status !== 'archived'"
+            class="mobile-action"
+            type="danger"
+            plain
+            :loading="busyId === row.id"
+            @click="archive(row)"
+          >
+            归档
+          </ElButton>
+        </div>
+      </article>
+    </div>
+
+    <ElTable v-loading="isPending" :data="items" border stripe empty-text="暂无产品" class="product-table">
       <ElTableColumn label="产品" min-width="240">
         <template #default="{ row }">
           <div class="product-cell">
@@ -254,6 +319,82 @@ async function archive(row: AdminProductListItem): Promise<void> {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.product-mobile-list {
+  display: none;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.product-mobile-card {
+  padding: 14px;
+  border-radius: 16px;
+  border: 1px solid rgba(96, 165, 250, 0.16);
+  background: linear-gradient(155deg, rgba(14, 29, 64, 0.62), rgba(5, 12, 32, 0.58));
+}
+
+.product-mobile-card__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.product-mobile-card__title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.product-mobile-card__title strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #eef7ff;
+}
+
+.product-mobile-card__title span {
+  font-size: 12px;
+}
+
+.product-mobile-card__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--color-ink-muted);
+}
+
+.product-mobile-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.product-mobile-card__actions .mobile-action {
+  min-height: 44px;
+  flex: 1;
+  min-width: 88px;
+  margin-left: 0;
+}
+
+@media (max-width: 768px) {
+  .product-table {
+    display: none;
+  }
+
+  .product-mobile-list {
+    display: flex;
+  }
+
+  .toolbar > .el-input,
+  .toolbar > .el-select {
+    width: 100% !important;
+  }
 }
 
 .product-cell {

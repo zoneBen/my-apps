@@ -170,6 +170,15 @@ router.beforeEach(async (to) => {
 router.afterEach((to) => {
   const title = typeof to.meta.title === 'string' ? to.meta.title : ''
   document.title = title ? `${title} · AppHub` : 'AppHub'
+  const description = document.querySelector('meta[name="description"]')
+  if (description) {
+    description.setAttribute(
+      'content',
+      to.name === 'product-detail'
+        ? 'AppHub 软件资产与版本分发平台 — 查看产品详情、版本说明与制品下载'
+        : 'AppHub — 固件、镜像、APP、PC 与 CLI 软件资产统一管理平台',
+    )
+  }
 })
 
 export default router

@@ -51,12 +51,26 @@ const supportPlatforms = computed(() => {
   return [...targets].slice(0, 4)
 })
 
+function setMetaDescription(content: string): void {
+  let meta = document.querySelector('meta[name="description"]')
+  if (!meta) {
+    meta = document.createElement('meta')
+    meta.setAttribute('name', 'description')
+    document.head.appendChild(meta)
+  }
+  meta.setAttribute('content', content)
+}
+
 watch(
   product,
   (current) => {
     if (!current) return
     liked.value = current.liked ?? false
     likeCount.value = current.like_count
+    document.title = `${current.name} · AppHub`
+    setMetaDescription(
+      current.summary || `${current.name} — AppHub 软件资产与版本分发平台`,
+    )
   },
   { immediate: true },
 )
@@ -355,7 +369,10 @@ const typeLabels: Record<string, string> = {
             </div>
             <h2>版本与下载</h2>
           </div>
-          <span v-if="releases.length" class="detail-section__count">{{ releases.length }} 个版本</span>
+          <div v-if="releases.length" class="detail-section__meta">
+            <span class="detail-section__hint">最新 = 默认通道最新已发布版本</span>
+            <span class="detail-section__count">{{ releases.length }} 个版本</span>
+          </div>
         </div>
 
         <div v-if="releasesQuery.isPending.value" class="release-skeleton" aria-busy="true">
@@ -366,11 +383,17 @@ const typeLabels: Record<string, string> = {
           该产品尚未发布任何版本。
         </div>
         <div v-else class="release-list">
-          <article v-for="(release, index) in releases" :key="release.id" class="release-item">
+          <article v-for="release in releases" :key="release.id" class="release-item">
             <div class="release-item__head">
               <div class="release-item__title">
                 <span class="release-item__version">v{{ release.version }}</span>
-                <span v-if="index === 0" class="release-latest">最新</span>
+                <span
+                  v-if="product.latest_version && release.version === product.latest_version"
+                  class="release-latest"
+                >
+                  最新
+                </span>
+                <span class="release-pill release-pill--channel">{{ release.channel }}</span>
                 <span v-if="release.title" class="release-item__name">{{ release.title }}</span>
               </div>
               <div class="release-item__meta">
@@ -828,6 +851,25 @@ const typeLabels: Record<string, string> = {
   font-size: 11px;
   color: #9db8dd;
   background: rgba(8, 18, 42, 0.55);
+}
+
+.detail-section__meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.detail-section__hint {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--color-ink-faint);
+}
+
+.release-pill--channel {
+  border-color: rgba(139, 92, 246, 0.32);
+  background: rgba(139, 92, 246, 0.1);
+  color: #c4b5fd;
 }
 
 .detail-prose {

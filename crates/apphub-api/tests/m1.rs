@@ -752,6 +752,23 @@ async fn product_channels_releases_publish_and_public_download_flow() {
     assert_eq!(release["data"]["status"], "draft");
     assert_eq!(release["data"]["artifacts"][0]["sha256"], sha);
 
+    // Invalid platform/arch values are rejected (must start/end alphanumeric).
+    let response = send_json(
+        app,
+        Method::POST,
+        &format!("/api/v1/admin/products/{product_id}/releases"),
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({
+            "channel_id": stable_id,
+            "version": "9.9.9",
+            "platform": "-",
+            "arch": "arm64"
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
     // Duplicate version -> 409.
     let response = send_json(
         app,
@@ -889,6 +906,7 @@ async fn product_channels_releases_publish_and_public_download_flow() {
     assert_eq!(response.status(), StatusCode::OK);
     let releases = body_json(response).await;
     assert_eq!(releases["data"]["items"][0]["version"], "1.2.0");
+    assert_eq!(releases["data"]["items"][0]["channel"], "stable");
     let download_url = releases["data"]["items"][0]["artifacts"][0]["download_url"]
         .as_str()
         .expect("download url")
@@ -1007,9 +1025,24 @@ async fn product_channels_releases_publish_and_public_download_flow() {
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert_eq!(
         body_json(response).await["error"]["details"]["required_scope"],
-        "releases:publish"
+        "products:publish"
     );
-    let publish_token = create_api_key_token(app, &auth, &["releases:publish"]).await;
+    // Release publishing alone cannot shelf a product.
+    let release_publish_token = create_api_key_token(app, &auth, &["releases:publish"]).await;
+    let response = open_api_call(
+        app,
+        Method::POST,
+        &format!("/api/v1/open/products/{product_id}/publish"),
+        &release_publish_token,
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        body_json(response).await["error"]["details"]["required_scope"],
+        "products:publish"
+    );
+    let publish_token = create_api_key_token(app, &auth, &["products:publish"]).await;
     let response = open_api_call(
         app,
         Method::POST,
@@ -1944,4 +1977,222 @@ async fn open_api_call(
         .oneshot(builder.body(body).expect("request"))
         .await
         .expect("response")
+}
+
+async fn raw_json_request(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    headers: &[(&str, &str)],
+    body: Option<Value>,
+) -> axum::response::Response {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("host", "localhost");
+    for (name, value) in headers {
+        builder = builder.header(*name, *value);
+    }
+    let body = match body {
+        Some(value) => {
+            builder = builder.header("content-type", "application/json");
+            Body::from(value.to_string())
+        }
+        None => Body::empty(),
+    };
+    app.clone()
+        .oneshot(builder.body(body).expect("request"))
+        .await
+        .expect("response")
+}
+
+#[tokio::test]
+async fn login_lockout_mfa_audit_and_export_flow() {
+    let TestApp { app, _dir } = test_app().await;
+
+    // Five failed logins from the same client IP trigger a 429 lock.
+    for attempt in 1..=5 {
+        let response = raw_json_request(
+            &app,
+            Method::POST,
+            "/api/v1/admin/auth/login",
+            &[("x-forwarded-for", "203.0.113.50")],
+            Some(json!({ "username": ADMIN_USER, "password": "WrongPass12345" })),
+        )
+        .await;
+        if attempt < 5 {
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        } else {
+            assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        }
+    }
+    let response = raw_json_request(
+        &app,
+        Method::POST,
+        "/api/v1/admin/auth/login",
+        &[("x-forwarded-for", "203.0.113.50")],
+        Some(json!({ "username": ADMIN_USER, "password": ADMIN_PASSWORD })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    // A different client IP can still log in; admin responses are not cached.
+    let auth = login(&app, ADMIN_USER, ADMIN_PASSWORD).await;
+    let response = send_json(
+        &app,
+        Method::GET,
+        "/api/v1/admin/auth/me",
+        Some(&auth.cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        response
+            .headers()
+            .get("cache-control")
+            .and_then(|value| value.to_str().ok()),
+        Some("no-store")
+    );
+
+    // Failed login attempts are recorded in the audit log and exportable as CSV.
+    let response = send_json(
+        &app,
+        Method::GET,
+        "/api/v1/admin/audit-logs?action=auth.login_failed&page=1&page_size=20",
+        Some(&auth.cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let audits = body_json(response).await;
+    assert!(audits["data"]["items"].as_array().expect("items").len() >= 5);
+    let response = send_json(
+        &app,
+        Method::GET,
+        "/api/v1/admin/audit-logs/export?action=auth.login_failed",
+        Some(&auth.cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(response
+        .headers()
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("text/csv")));
+    let csv = String::from_utf8_lossy(&body_bytes(response).await).to_string();
+    assert!(csv.contains("auth.login_failed"));
+
+    // Audit filters support resource type and time range.
+    let response = send_json(
+        &app,
+        Method::GET,
+        "/api/v1/admin/audit-logs?resource_type=admin&page=1&page_size=20",
+        Some(&auth.cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let filtered = body_json(response).await;
+    assert!(filtered["data"]["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .all(|item| item["resource_type"] == "admin"));
+
+    // MFA setup + enable requires a valid TOTP code; subsequent logins require the code.
+    let response = send_json(
+        &app,
+        Method::GET,
+        "/api/v1/admin/auth/mfa",
+        Some(&auth.cookie),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body_json(response).await["data"]["enabled"], false);
+
+    let response = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/admin/auth/mfa/setup",
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let setup = body_json(response).await;
+    let secret = setup["data"]["secret"].as_str().expect("secret").to_owned();
+    assert!(setup["data"]["otpauth_uri"]
+        .as_str()
+        .expect("uri")
+        .starts_with("otpauth://totp/"));
+    let code = apphub_core::totp::totp_code(&secret, apphub_db::now_ms()).expect("code");
+    let response = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/admin/auth/mfa/enable",
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({ "code": code })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body_json(response).await["data"]["enabled"], true);
+
+    let response = raw_json_request(
+        &app,
+        Method::POST,
+        "/api/v1/admin/auth/login",
+        &[],
+        Some(json!({ "username": ADMIN_USER, "password": ADMIN_PASSWORD })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(body_json(response).await["error"]["code"], "MFA_REQUIRED");
+
+    let response = raw_json_request(
+        &app,
+        Method::POST,
+        "/api/v1/admin/auth/login",
+        &[],
+        Some(json!({ "username": ADMIN_USER, "password": ADMIN_PASSWORD, "totp_code": "000000" })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(body_json(response).await["error"]["code"], "MFA_INVALID");
+
+    let code = apphub_core::totp::totp_code(&secret, apphub_db::now_ms()).expect("code");
+    let response = raw_json_request(
+        &app,
+        Method::POST,
+        "/api/v1/admin/auth/login",
+        &[],
+        Some(json!({ "username": ADMIN_USER, "password": ADMIN_PASSWORD, "totp_code": code })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        body_json(response).await["data"]["admin"]["username"],
+        ADMIN_USER
+    );
+
+    // Disable MFA using the current password.
+    let response = send_json(
+        &app,
+        Method::POST,
+        "/api/v1/admin/auth/mfa/disable",
+        Some(&auth.cookie),
+        Some(&auth.csrf),
+        Some(json!({ "password": ADMIN_PASSWORD })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body_json(response).await["data"]["enabled"], false);
 }

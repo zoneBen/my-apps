@@ -446,6 +446,22 @@ pub async fn home_featured_products<E: DbAccess + ?Sized>(
     rows.into_iter().map(map_product).collect()
 }
 
+pub async fn list_public_product_sitemap<E: DbAccess + ?Sized>(
+    exec: &mut E,
+) -> Result<Vec<(String, Option<i64>)>, DbError> {
+    let rows = exec
+        .fetch_all(
+            "SELECT slug, updated_at FROM products \
+             WHERE status = 'published' AND hidden = ? \
+             ORDER BY COALESCE(published_at, 0) DESC, id DESC LIMIT 10000",
+            &[DbValue::bool(false)],
+        )
+        .await?;
+    rows.into_iter()
+        .map(|row| Ok((row.string("slug")?, row.opt_i64("updated_at")?)))
+        .collect()
+}
+
 pub async fn publish_product<E: DbAccess + ?Sized>(
     exec: &mut E,
     id: &str,

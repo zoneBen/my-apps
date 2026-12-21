@@ -1,7 +1,8 @@
 use apphub_core::crypto::{
     hash_password, random_base64url, sha256_hex, validate_password_policy, verify_password,
 };
-use apphub_db::models::NewAdminSession;
+use apphub_core::totp::{generate_secret, otpauth_uri, verify_totp};
+use apphub_db::models::{NewAdminSession, NewAudit};
 use apphub_db::{now_ms, repo};
 use axum::extract::{Extension, State};
 use axum::http::header::SET_COOKIE;
@@ -10,6 +11,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use uuid::Uuid;
 
 use crate::auth::{
@@ -25,6 +27,8 @@ use crate::state::AppState;
 pub struct LoginBody {
     pub username: String,
     pub password: String,
+    #[serde(default)]
+    pub totp_code: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -45,6 +49,27 @@ pub struct ChangePasswordBody {
     pub new_password: String,
 }
 
+#[derive(Debug, Serialize)]
+pub struct MfaStatusData {
+    pub enabled: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MfaSetupData {
+    pub secret: String,
+    pub otpauth_uri: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MfaEnableBody {
+    pub code: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MfaDisableBody {
+    pub password: String,
+}
+
 pub fn public_router() -> Router<AppState> {
     Router::new().route("/api/v1/admin/auth/login", post(login))
 }
@@ -54,6 +79,10 @@ pub fn protected_router() -> Router<AppState> {
         .route("/api/v1/admin/auth/me", get(me))
         .route("/api/v1/admin/auth/logout", post(logout))
         .route("/api/v1/admin/auth/password", put(change_password))
+        .route("/api/v1/admin/auth/mfa", get(mfa_status))
+        .route("/api/v1/admin/auth/mfa/setup", post(setup_mfa))
+        .route("/api/v1/admin/auth/mfa/enable", post(enable_mfa))
+        .route("/api/v1/admin/auth/mfa/disable", post(disable_mfa))
 }
 
 fn attach_cookie(mut response: Response, cookie: String) -> Response {
@@ -72,6 +101,48 @@ async fn login(
     match login_inner(state, headers, body).await {
         Ok((data, cookie)) => attach_cookie(ok(data, Some(request_id.0)).into_response(), cookie),
         Err(err) => err.respond(&request_id.0),
+    }
+}
+
+async fn register_login_failure(
+    state: &AppState,
+    headers: &HeaderMap,
+    username: &str,
+    admin_id: Option<&str>,
+    reason: &str,
+    code: &'static str,
+    message: &'static str,
+) -> ApiError {
+    let key = ip_key(headers);
+    let now = now_ms();
+    let locked = {
+        let mut limiter = state
+            .login_limiter
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        limiter.record_failure(&key, now)
+    };
+    let mut db = state.db.clone();
+    let _ = repo::audit::insert_audit(
+        &mut db,
+        &NewAudit {
+            id: Uuid::now_v7().to_string(),
+            actor_type: "system".to_owned(),
+            actor_id: admin_id.map(str::to_owned),
+            action: "auth.login_failed".to_owned(),
+            resource_type: "admin".to_owned(),
+            resource_id: admin_id.map(str::to_owned),
+            summary: format!("管理员登录失败：{username}"),
+            detail_json: Some(json!({ "username": username, "reason": reason }).to_string()),
+            ip_hash: optional_ip_key(headers),
+            created_at: now,
+        },
+    )
+    .await;
+    if locked {
+        ApiError::rate_limited("登录失败次数过多，请 15 分钟后再试")
+    } else {
+        ApiError::new(StatusCode::UNAUTHORIZED, code, message)
     }
 }
 
@@ -104,20 +175,62 @@ async fn login_inner(
     let admin = repo::auth::get_admin_by_username(&mut db, &username)
         .await
         .map_err(ApiError::from_db)?;
+    let Some(admin) = admin else {
+        return Err(register_login_failure(
+            &state,
+            &headers,
+            &username,
+            None,
+            "invalid_credentials",
+            "UNAUTHORIZED",
+            "用户名或密码错误",
+        )
+        .await);
+    };
 
-    let valid = match admin.as_ref() {
-        Some(admin) => verify_password(&body.password, &admin.password_hash)
-            .map_err(|_| ApiError::internal("密码校验失败"))?,
-        None => false,
-    };
-    let Some(admin) = admin.filter(|_| valid) else {
-        let mut limiter = state
-            .login_limiter
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        limiter.record_failure(&limiter_key, now);
-        return Err(ApiError::unauthorized("用户名或密码错误"));
-    };
+    let valid = verify_password(&body.password, &admin.password_hash)
+        .map_err(|_| ApiError::internal("密码校验失败"))?;
+    if !valid {
+        return Err(register_login_failure(
+            &state,
+            &headers,
+            &username,
+            Some(&admin.id),
+            "invalid_credentials",
+            "UNAUTHORIZED",
+            "用户名或密码错误",
+        )
+        .await);
+    }
+
+    if admin.totp_enabled {
+        let secret = admin.totp_secret.as_deref().unwrap_or("");
+        let code = body.totp_code.as_deref().map(str::trim).unwrap_or("");
+        if code.is_empty() {
+            return Err(register_login_failure(
+                &state,
+                &headers,
+                &username,
+                Some(&admin.id),
+                "mfa_required",
+                "MFA_REQUIRED",
+                "请输入动态验证码",
+            )
+            .await);
+        }
+        if !verify_totp(secret, code, now) {
+            return Err(register_login_failure(
+                &state,
+                &headers,
+                &username,
+                Some(&admin.id),
+                "mfa_invalid",
+                "MFA_INVALID",
+                "动态验证码错误",
+            )
+            .await);
+        }
+    }
 
     {
         let mut limiter = state
@@ -153,7 +266,7 @@ async fn login_inner(
         .map_err(ApiError::from_db)?;
     repo::audit::insert_audit(
         &mut tx,
-        &apphub_db::models::NewAudit {
+        &NewAudit {
             id: Uuid::now_v7().to_string(),
             actor_type: "admin".to_owned(),
             actor_id: Some(admin.id.clone()),
@@ -161,7 +274,7 @@ async fn login_inner(
             resource_type: "admin".to_owned(),
             resource_id: Some(admin.id.clone()),
             summary: format!("管理员 {} 登录", admin.username),
-            detail_json: None,
+            detail_json: Some(json!({ "mfa": admin.totp_enabled }).to_string()),
             ip_hash: optional_ip_key(&headers),
             created_at: now,
         },
@@ -213,6 +326,138 @@ async fn logout(
     response
 }
 
+async fn load_admin(state: &AppState, admin_id: &str) -> ApiResult<apphub_db::models::AdminUser> {
+    let mut db = state.db.clone();
+    repo::auth::get_admin_by_id(&mut db, admin_id)
+        .await
+        .map_err(ApiError::from_db)?
+        .ok_or_else(|| ApiError::unauthorized("管理员不存在"))
+}
+
+async fn mfa_status(
+    State(state): State<AppState>,
+    Extension(context): Extension<AdminContext>,
+    Extension(request_id): Extension<RequestId>,
+) -> ApiResult<Json<ApiResponse<MfaStatusData>>> {
+    let admin = load_admin(&state, &context.admin_id).await?;
+    Ok(ok(
+        MfaStatusData {
+            enabled: admin.totp_enabled,
+        },
+        Some(request_id.0),
+    ))
+}
+
+async fn setup_mfa(
+    State(state): State<AppState>,
+    Extension(context): Extension<AdminContext>,
+    Extension(request_id): Extension<RequestId>,
+) -> ApiResult<Json<ApiResponse<MfaSetupData>>> {
+    let admin = load_admin(&state, &context.admin_id).await?;
+    if admin.totp_enabled {
+        return Err(ApiError::conflict("已开启 MFA，请先关闭后再重新设置"));
+    }
+    let secret = generate_secret().map_err(|_| ApiError::internal("生成 MFA 密钥失败"))?;
+    let mut db = state.db.clone();
+    repo::auth::set_admin_totp(&mut db, &admin.id, Some(&secret), false, now_ms())
+        .await
+        .map_err(ApiError::from_db)?;
+    let otpauth_uri = otpauth_uri("AppHub", &admin.username, &secret);
+    Ok(ok(
+        MfaSetupData {
+            secret,
+            otpauth_uri,
+        },
+        Some(request_id.0),
+    ))
+}
+
+async fn enable_mfa(
+    State(state): State<AppState>,
+    Extension(context): Extension<AdminContext>,
+    Extension(request_id): Extension<RequestId>,
+    headers: HeaderMap,
+    Json(body): Json<MfaEnableBody>,
+) -> ApiResult<Json<ApiResponse<MfaStatusData>>> {
+    let admin = load_admin(&state, &context.admin_id).await?;
+    if admin.totp_enabled {
+        return Ok(ok(MfaStatusData { enabled: true }, Some(request_id.0)));
+    }
+    let secret = admin
+        .totp_secret
+        .as_deref()
+        .ok_or_else(|| ApiError::validation("请先开始设置 MFA"))?;
+    let now = now_ms();
+    if !verify_totp(secret, &body.code, now) {
+        return Err(ApiError::validation_details(
+            "动态验证码错误",
+            json!({ "field": "code" }),
+        ));
+    }
+    let mut tx = state.db.begin().await.map_err(ApiError::from_db)?;
+    repo::auth::set_admin_totp(&mut tx, &admin.id, Some(secret), true, now)
+        .await
+        .map_err(ApiError::from_db)?;
+    repo::audit::insert_audit(
+        &mut tx,
+        &NewAudit {
+            id: Uuid::now_v7().to_string(),
+            actor_type: "admin".to_owned(),
+            actor_id: Some(admin.id.clone()),
+            action: "auth.mfa.enable".to_owned(),
+            resource_type: "admin".to_owned(),
+            resource_id: Some(admin.id.clone()),
+            summary: "启用管理员 MFA".to_owned(),
+            detail_json: None,
+            ip_hash: optional_ip_key(&headers),
+            created_at: now,
+        },
+    )
+    .await
+    .map_err(ApiError::from_db)?;
+    tx.commit().await.map_err(ApiError::from_db)?;
+    Ok(ok(MfaStatusData { enabled: true }, Some(request_id.0)))
+}
+
+async fn disable_mfa(
+    State(state): State<AppState>,
+    Extension(context): Extension<AdminContext>,
+    Extension(request_id): Extension<RequestId>,
+    headers: HeaderMap,
+    Json(body): Json<MfaDisableBody>,
+) -> ApiResult<Json<ApiResponse<MfaStatusData>>> {
+    let admin = load_admin(&state, &context.admin_id).await?;
+    let valid = verify_password(&body.password, &admin.password_hash)
+        .map_err(|_| ApiError::internal("密码校验失败"))?;
+    if !valid {
+        return Err(ApiError::validation("当前密码不正确"));
+    }
+    let now = now_ms();
+    let mut tx = state.db.begin().await.map_err(ApiError::from_db)?;
+    repo::auth::set_admin_totp(&mut tx, &admin.id, None, false, now)
+        .await
+        .map_err(ApiError::from_db)?;
+    repo::audit::insert_audit(
+        &mut tx,
+        &NewAudit {
+            id: Uuid::now_v7().to_string(),
+            actor_type: "admin".to_owned(),
+            actor_id: Some(admin.id.clone()),
+            action: "auth.mfa.disable".to_owned(),
+            resource_type: "admin".to_owned(),
+            resource_id: Some(admin.id.clone()),
+            summary: "关闭管理员 MFA".to_owned(),
+            detail_json: None,
+            ip_hash: optional_ip_key(&headers),
+            created_at: now,
+        },
+    )
+    .await
+    .map_err(ApiError::from_db)?;
+    tx.commit().await.map_err(ApiError::from_db)?;
+    Ok(ok(MfaStatusData { enabled: false }, Some(request_id.0)))
+}
+
 async fn change_password(
     State(state): State<AppState>,
     Extension(context): Extension<AdminContext>,
@@ -245,6 +490,11 @@ async fn change_password_inner(
     if !valid {
         return Err(ApiError::validation("当前密码不正确"));
     }
+    let same = verify_password(&body.new_password, &admin.password_hash)
+        .map_err(|_| ApiError::internal("密码校验失败"))?;
+    if same {
+        return Err(ApiError::validation("新密码不能与当前密码相同"));
+    }
 
     let new_hash =
         hash_password(&body.new_password).map_err(|_| ApiError::internal("密码加密失败"))?;
@@ -258,7 +508,7 @@ async fn change_password_inner(
         .map_err(ApiError::from_db)?;
     repo::audit::insert_audit(
         &mut tx,
-        &apphub_db::models::NewAudit {
+        &NewAudit {
             id: Uuid::now_v7().to_string(),
             actor_type: "admin".to_owned(),
             actor_id: Some(admin.id.clone()),

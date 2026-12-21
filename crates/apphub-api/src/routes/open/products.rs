@@ -446,7 +446,7 @@ async fn publish_product(
     Extension(request_id): Extension<RequestId>,
     Path(product_id): Path<String>,
 ) -> ApiResult<Json<ApiResponse<AdminProductDto>>> {
-    context.require(Scope::ReleasesPublish)?;
+    context.require(Scope::ProductsPublish)?;
     let mut db = state.db.clone();
     let product = repo::products::get_product(&mut db, &product_id)
         .await

@@ -7,6 +7,8 @@ pub struct AdminUser {
     pub id: String,
     pub username: String,
     pub password_hash: String,
+    pub totp_secret: Option<String>,
+    pub totp_enabled: bool,
     pub last_login_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -74,6 +76,9 @@ pub struct AuditFilter {
     pub actor_type: Option<String>,
     pub action: Option<String>,
     pub resource_type: Option<String>,
+    pub actor_id: Option<String>,
+    pub from_ms: Option<i64>,
+    pub to_ms: Option<i64>,
     pub page: i64,
     pub page_size: i64,
 }

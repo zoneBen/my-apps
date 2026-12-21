@@ -89,7 +89,7 @@
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
   align-items: center;
   gap: clamp(20px, 3vw, 44px);
-  min-height: min(640px, calc(100vh - 190px));
+  min-height: min(560px, calc(100vh - 190px));
 }
 
 /* Copy */
@@ -191,6 +191,23 @@
   justify-content: center;
   perspective: 1200px;
   animation: hero-rise 1s var(--ease-out) 0.12s both;
+}
+
+.hero__scene-note {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  z-index: 7;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(251, 191, 36, 0.34);
+  background: rgba(30, 22, 8, 0.72);
+  backdrop-filter: blur(10px);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: #fcd34d;
+  white-space: nowrap;
 }
 
 .hero__scene-glow {
@@ -904,8 +921,13 @@
 }
 
 @media (max-width: 640px) {
+  .hero {
+    padding: 20px 0 26px;
+  }
+
   .hero h1 {
-    font-size: clamp(34px, 10vw, 46px);
+    font-size: clamp(32px, 9.5vw, 42px);
+    margin: 16px 0 14px;
   }
 
   .hero__badge {
@@ -916,68 +938,59 @@
 
   .hero__lead {
     font-size: 14px;
+    margin-bottom: 20px;
+  }
+
+  .hero__actions {
+    gap: 10px;
+  }
+
+  .hero__actions .btn--lg {
+    min-height: 44px;
+    padding: 0 16px;
+    font-size: 13px;
   }
 
   .hero__metrics {
     gap: 18px;
-    margin-top: 26px;
+    margin-top: 20px;
+    padding-top: 16px;
   }
 
   .hero__scene {
-    min-height: 520px;
+    display: none;
   }
 
-  .phone {
-    width: 238px;
+  .hero__fade {
+    height: 60px;
   }
 
-  .phone__screen {
-    height: 488px;
-    padding: 14px 12px 12px;
-  }
-
-  .phone__gauge {
-    width: 72px;
-    height: 72px;
-  }
-
-  .phone__gauge-meta strong {
-    font-size: 10px;
-  }
-
-  .phone__bars {
-    height: 50px;
-  }
-
-  .float-card {
-    padding: 8px 10px;
-  }
-
-  .float-card--online {
-    top: 44px;
-    left: 0;
-  }
-
-  .float-card--release {
-    top: 176px;
-    right: 0;
-  }
-
-  .float-card--secure {
-    bottom: 30px;
-    left: 0;
-  }
-
-  .float-card__icon {
-    width: 26px;
-    height: 26px;
+  .capabilities {
+    padding: 10px 0 4px;
   }
 
   .capabilities__grid {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
   }
 
-  .hero__network {
-    opacity: 0.55;
+  .capability {
+    padding: 10px;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .capability__icon {
+    width: 30px;
+    height: 30px;
+  }
+
+  .capability p {
+    display: none;
+  }
+
+  .capability h3 {
+    margin: 0;
+    font-size: 13px;
   }
 }

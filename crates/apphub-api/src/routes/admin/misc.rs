@@ -1,6 +1,8 @@
 use apphub_db::models::AuditFilter;
 use apphub_db::{now_ms, repo};
 use axum::extract::{Extension, Query, State};
+use axum::http::{header, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
@@ -23,13 +25,57 @@ pub struct UpdateSettingsBody {
     pub values: Map<String, Value>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Clone)]
 pub struct AuditQuery {
     pub actor_type: Option<String>,
+    pub actor_id: Option<String>,
     pub action: Option<String>,
     pub resource_type: Option<String>,
+    pub from: Option<i64>,
+    pub to: Option<i64>,
     pub page: Option<i64>,
     pub page_size: Option<i64>,
+}
+
+fn audit_filter(query: &AuditQuery, page: i64, page_size: i64) -> AuditFilter {
+    AuditFilter {
+        actor_type: query
+            .actor_type
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned),
+        actor_id: query
+            .actor_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned),
+        action: query
+            .action
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned),
+        resource_type: query
+            .resource_type
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned),
+        from_ms: query.from,
+        to_ms: query.to,
+        page,
+        page_size,
+    }
+}
+
+fn csv_escape(value: &str) -> String {
+    if value.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_owned()
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -57,6 +103,7 @@ pub fn router() -> Router<AppState> {
             get(get_settings).put(update_settings),
         )
         .route("/api/v1/admin/audit-logs", get(list_audit_logs))
+        .route("/api/v1/admin/audit-logs/export", get(export_audit_logs))
 }
 
 fn default_settings() -> Map<String, Value> {
@@ -179,13 +226,7 @@ async fn list_audit_logs(
 ) -> ApiResult<Json<ApiResponse<AuditListData>>> {
     let page = query.page.unwrap_or(1).max(1);
     let page_size = query.page_size.unwrap_or(20).clamp(1, 100);
-    let filter = AuditFilter {
-        actor_type: query.actor_type,
-        action: query.action,
-        resource_type: query.resource_type,
-        page,
-        page_size,
-    };
+    let filter = audit_filter(&query, page, page_size);
     let mut db = state.db.clone();
     let (logs, total) = repo::audit::list_audit_logs(&mut db, &filter)
         .await
@@ -217,4 +258,51 @@ async fn list_audit_logs(
             total_pages: repo::total_pages(total, page_size) as u32,
         },
     ))
+}
+
+async fn export_audit_logs(
+    State(state): State<AppState>,
+    Query(query): Query<AuditQuery>,
+) -> ApiResult<Response> {
+    if let (Some(from), Some(to)) = (query.from, query.to) {
+        if from > to {
+            return Err(ApiError::validation("开始时间不能晚于结束时间"));
+        }
+    }
+    let filter = audit_filter(&query, 1, 100);
+    let mut db = state.db.clone();
+    let logs = repo::audit::list_audit_logs_export(&mut db, &filter, 10_000)
+        .await
+        .map_err(ApiError::from_db)?;
+    let mut csv = String::from("\u{feff}id,created_at,actor_type,actor_id,action,resource_type,resource_id,summary,detail_json\n");
+    for log in logs {
+        let fields = [
+            log.id,
+            log.created_at.to_string(),
+            log.actor_type,
+            log.actor_id.unwrap_or_default(),
+            log.action,
+            log.resource_type,
+            log.resource_id.unwrap_or_default(),
+            log.summary,
+            log.detail_json.unwrap_or_default(),
+        ];
+        let line = fields
+            .iter()
+            .map(|field| csv_escape(field))
+            .collect::<Vec<_>>()
+            .join(",");
+        csv.push_str(&line);
+        csv.push('\n');
+    }
+    let mut response = (StatusCode::OK, csv).into_response();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/csv; charset=utf-8"),
+    );
+    response.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_static("attachment; filename=\"audit-logs.csv\""),
+    );
+    Ok(response)
 }

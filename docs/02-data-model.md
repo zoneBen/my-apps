@@ -443,7 +443,8 @@ SQLite 连接初始化（每次建连）：`PRAGMA journal_mode = WAL`、`PRAGMA
 | `uploads:write` | 上传文件、查询上传状态 |
 | `releases:read` | 读取发布与制品（含草稿） |
 | `releases:write` | 创建/更新发布草稿、挂载/卸载制品、删除草稿 |
-| `releases:publish` | 发布 / 撤回版本（`publish` / `yank`）与产品上架 |
+| `releases:publish` | 发布 / 撤回版本（`publish` / `yank`） |
+| `products:publish` | 产品上架（草稿 / 已归档产品恢复发布） |
 | `ads:write` | 开屏广告管理（可选扩展） |
 | `notices:write` | 安全通知管理（可选扩展） |
 | `metrics:read` | 读取设备与指标统计 |

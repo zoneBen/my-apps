@@ -6,6 +6,8 @@ fn map_admin(row: DbRow) -> Result<AdminUser, DbError> {
         id: row.string("id")?,
         username: row.string("username")?,
         password_hash: row.string("password_hash")?,
+        totp_secret: row.opt_string("totp_secret")?,
+        totp_enabled: row.bool("totp_enabled")?,
         last_login_at: row.opt_i64("last_login_at")?,
         created_at: row.i64("created_at")?,
         updated_at: row.i64("updated_at")?,
@@ -32,6 +34,8 @@ pub async fn create_admin<E: DbAccess + ?Sized>(
         id: new.id.clone(),
         username: new.username.clone(),
         password_hash: new.password_hash.clone(),
+        totp_secret: None,
+        totp_enabled: false,
         last_login_at: None,
         created_at: new.now,
         updated_at: new.now,
@@ -51,8 +55,8 @@ pub async fn get_admin_by_username<E: DbAccess + ?Sized>(
 ) -> Result<Option<AdminUser>, DbError> {
     let row = exec
         .fetch_optional(
-            "SELECT id, username, password_hash, last_login_at, created_at, updated_at \
-             FROM admin_users WHERE username = ?",
+            "SELECT id, username, password_hash, totp_secret, totp_enabled, last_login_at, \
+             created_at, updated_at FROM admin_users WHERE username = ?",
             &[DbValue::text(username)],
         )
         .await?;
@@ -65,8 +69,8 @@ pub async fn get_admin_by_id<E: DbAccess + ?Sized>(
 ) -> Result<Option<AdminUser>, DbError> {
     let row = exec
         .fetch_optional(
-            "SELECT id, username, password_hash, last_login_at, created_at, updated_at \
-             FROM admin_users WHERE id = ?",
+            "SELECT id, username, password_hash, totp_secret, totp_enabled, last_login_at, \
+             created_at, updated_at FROM admin_users WHERE id = ?",
             &[DbValue::text(id)],
         )
         .await?;
@@ -208,6 +212,25 @@ pub async fn delete_all_sessions<E: DbAccess + ?Sized>(
     exec.execute(
         "DELETE FROM admin_sessions WHERE admin_id = ?",
         &[DbValue::text(admin_id)],
+    )
+    .await
+}
+
+pub async fn set_admin_totp<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    admin_id: &str,
+    secret: Option<&str>,
+    enabled: bool,
+    now: i64,
+) -> Result<u64, DbError> {
+    exec.execute(
+        "UPDATE admin_users SET totp_secret = ?, totp_enabled = ?, updated_at = ? WHERE id = ?",
+        &[
+            DbValue::text_opt(secret.map(str::to_owned)),
+            DbValue::bool(enabled),
+            DbValue::int(now),
+            DbValue::text(admin_id),
+        ],
     )
     .await
 }

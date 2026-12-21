@@ -480,17 +480,76 @@ export async function updateSettings(values: Record<string, unknown>): Promise<R
   return data.values
 }
 
-export async function listAuditLogs(params: {
+export async function changePassword(
+  currentPassword: string,
+  newPassword: string,
+): Promise<void> {
+  await apiRequest('/api/v1/admin/auth/password', {
+    method: 'PUT',
+    body: JSON.stringify({
+      current_password: currentPassword,
+      new_password: newPassword,
+    }),
+  })
+}
+
+export interface MfaStatus {
+  enabled: boolean
+}
+
+export interface MfaSetupData {
+  secret: string
+  otpauth_uri: string
+}
+
+export async function getMfaStatus(): Promise<MfaStatus> {
+  const { data } = await apiRequest<MfaStatus>('/api/v1/admin/auth/mfa')
+  return data
+}
+
+export async function setupMfa(): Promise<MfaSetupData> {
+  const { data } = await apiRequest<MfaSetupData>('/api/v1/admin/auth/mfa/setup', {
+    method: 'POST',
+  })
+  return data
+}
+
+export async function enableMfa(code: string): Promise<MfaStatus> {
+  const { data } = await apiRequest<MfaStatus>('/api/v1/admin/auth/mfa/enable', {
+    method: 'POST',
+    body: JSON.stringify({ code }),
+  })
+  return data
+}
+
+export async function disableMfa(password: string): Promise<MfaStatus> {
+  const { data } = await apiRequest<MfaStatus>('/api/v1/admin/auth/mfa/disable', {
+    method: 'POST',
+    body: JSON.stringify({ password }),
+  })
+  return data
+}
+
+export interface AuditQueryParams {
   actor_type?: string
+  actor_id?: string
   action?: string
   resource_type?: string
+  from?: number
+  to?: number
   page?: number
   page_size?: number
-}): Promise<ListResult<AuditItem>> {
+}
+
+export async function listAuditLogs(params: AuditQueryParams): Promise<ListResult<AuditItem>> {
   const result = await apiRequest<{ items: AuditItem[] }>(
-    `/api/v1/admin/audit-logs${buildQuery(params)}`,
+    `/api/v1/admin/audit-logs${buildQuery({ ...params })}`,
   )
   return { items: result.data.items, meta: result.meta }
+}
+
+export function auditExportUrl(params: Omit<AuditQueryParams, 'page' | 'page_size'>): string {
+  return `/api/v1/admin/audit-logs/export${buildQuery({ ...params })}`
 }
 
 export async function initUpload(payload: {

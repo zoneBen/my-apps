@@ -15,7 +15,7 @@ use crate::state::AppState;
 
 pub const SESSION_COOKIE: &str = "apphub_session";
 const LOGIN_WINDOW_MS: i64 = 15 * 60 * 1000;
-const LOGIN_MAX_FAILURES: u32 = 10;
+const LOGIN_MAX_FAILURES: u32 = 5;
 
 #[derive(Debug, Clone)]
 pub struct AdminContext {
@@ -46,16 +46,19 @@ impl LoginLimiter {
         entry.locked_until > now
     }
 
-    pub fn record_failure(&mut self, key: &str, now: i64) {
+    /// Record a failed login attempt; returns `true` when the key becomes locked.
+    pub fn record_failure(&mut self, key: &str, now: i64) -> bool {
         let entry = self.failures.entry(key.to_owned()).or_default();
         if now - entry.last_failure > LOGIN_WINDOW_MS {
             entry.count = 0;
         }
         entry.count = entry.count.saturating_add(1);
         entry.last_failure = now;
+        let mut locked = entry.locked_until > now;
         if entry.count >= LOGIN_MAX_FAILURES {
             entry.locked_until = now + LOGIN_WINDOW_MS;
             entry.count = 0;
+            locked = true;
         }
         // Opportunistic cleanup to bound memory usage.
         if self.failures.len() > 4096 {
@@ -63,6 +66,7 @@ impl LoginLimiter {
                 value.locked_until > now || now - value.last_failure < LOGIN_WINDOW_MS
             });
         }
+        locked
     }
 
     pub fn reset(&mut self, key: &str) {

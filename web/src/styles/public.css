@@ -1032,16 +1032,27 @@
   }
 
   .site-nav {
-    gap: 6px;
+    gap: 4px;
     font-size: 12px;
   }
 
-  .site-nav__link {
-    padding: 6px 9px;
+  .site-nav__link,
+  .site-nav__admin {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 10px;
   }
 
-  .site-nav__admin {
-    padding: 7px 11px;
+  .site-footer__links {
+    gap: 6px;
+  }
+
+  .site-footer__links a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 8px;
   }
 
   .brand {

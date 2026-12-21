@@ -17,8 +17,36 @@ const { data, isPending, isError, error, refetch } = useQuery({
 
 const home = computed<HomeData>(() => data.value?.data ?? emptyHome)
 const errorMessage = computed(() => getErrorMessage(error.value))
+const featuredProducts = computed(() => home.value.featured)
+const latestProducts = computed(() => {
+  const seen = new Set(featuredProducts.value.map((product) => product.id))
+  const result = []
+  for (const product of home.value.latest) {
+    if (seen.has(product.id)) continue
+    seen.add(product.id)
+    result.push(product)
+  }
+  return result
+})
+const hotProducts = computed(() => {
+  const seen = new Set(
+    [...featuredProducts.value, ...latestProducts.value].map((product) => product.id),
+  )
+  const result = []
+  for (const product of home.value.hot) {
+    if (seen.has(product.id)) continue
+    seen.add(product.id)
+    result.push(product)
+  }
+  return result
+})
 const productCount = computed(
-  () => home.value.featured.length + home.value.latest.length + home.value.hot.length,
+  () =>
+    new Set(
+      [...home.value.featured, ...home.value.latest, ...home.value.hot].map(
+        (product) => product.id,
+      ),
+    ).size,
 )
 
 const chartHeights = [38, 56, 44, 72, 60, 88, 76, 52, 94, 68, 80, 58]
@@ -73,6 +101,7 @@ const chartHeights = [38, 56, 44, 72, 60, 88, 76, 52, 94, 68, 80, 58]
         </div>
 
         <div class="hero__scene" aria-hidden="true">
+          <div class="hero__scene-note">界面示意 · 非实时数据</div>
           <div class="hero__scene-glow"></div>
 
           <svg class="hero__network" viewBox="0 0 640 640" fill="none">
@@ -133,7 +162,7 @@ const chartHeights = [38, 56, 44, 72, 60, 88, 76, 52, 94, 68, 80, 58]
                     <div class="phone__eyebrow">ASSET OVERVIEW</div>
                     <div class="phone__title">资产总览</div>
                   </div>
-                  <span class="phone__live"><i></i>LIVE</span>
+                  <span class="phone__live"><i></i>DEMO</span>
                 </div>
 
                 <div class="phone__gauge-row">
@@ -193,7 +222,7 @@ const chartHeights = [38, 56, 44, 72, 60, 88, 76, 52, 94, 68, 80, 58]
                 />
               </svg>
             </span>
-            <div><span>实时在线设备</span><strong>1,284</strong></div>
+            <div><span>在线设备（示意）</span><strong>1,284</strong></div>
           </div>
 
           <div class="float-card float-card--release">
@@ -366,9 +395,9 @@ const chartHeights = [38, 56, 44, 72, 60, 88, 76, 52, 94, 68, 80, 58]
             </div>
             <RouterLink to="/products" class="section__link">全部产品 →</RouterLink>
           </div>
-          <div v-if="home.featured.length" class="product-grid product-grid--featured">
+          <div v-if="featuredProducts.length" class="product-grid product-grid--featured">
             <ProductCard
-              v-for="product in home.featured"
+              v-for="product in featuredProducts"
               :key="product.id"
               :product="product"
               featured
@@ -388,12 +417,16 @@ const chartHeights = [38, 56, 44, 72, 60, 88, 76, 52, 94, 68, 80, 58]
                 <h2 id="latest-heading">最新作品</h2>
               </div>
             </div>
-            <div v-if="home.latest.length" class="product-grid">
-              <ProductCard v-for="product in home.latest" :key="product.id" :product="product" />
+            <div v-if="latestProducts.length" class="product-grid">
+              <ProductCard
+                v-for="product in latestProducts"
+                :key="product.id"
+                :product="product"
+              />
             </div>
             <div v-else class="empty-state">
-              <strong>暂无最新作品</strong>
-              发布第一个产品后，这里会按发布时间倒序展示。
+              <strong>暂无更多最新作品</strong>
+              {{ home.latest.length ? '最新作品已在上方精选区域展示。' : '发布第一个产品后，这里会按发布时间倒序展示。' }}
             </div>
           </section>
 
@@ -404,9 +437,9 @@ const chartHeights = [38, 56, 44, 72, 60, 88, 76, 52, 94, 68, 80, 58]
                 <h2 id="hot-heading">最火作品</h2>
               </div>
             </div>
-            <div v-if="home.hot.length" class="hot-list">
+            <div v-if="hotProducts.length" class="hot-list">
               <RouterLink
-                v-for="(product, index) in home.hot"
+                v-for="(product, index) in hotProducts"
                 :key="product.id"
                 :to="{ name: 'product-detail', params: { slug: product.slug } }"
                 class="hot-item"
@@ -419,8 +452,12 @@ const chartHeights = [38, 56, 44, 72, 60, 88, 76, 52, 94, 68, 80, 58]
               </RouterLink>
             </div>
             <div v-else class="empty-state">
-              <strong>暂无热度数据</strong>
-              热度由点赞、浏览与下载加权并按时间衰减计算。
+              <strong>暂无更多热度作品</strong>
+              {{
+                home.hot.length
+                  ? '当前热门作品已在前述榜单展示，发布更多产品后会在此补充。'
+                  : '热度由点赞、浏览与下载加权并按时间衰减计算。'
+              }}
             </div>
           </section>
         </div>

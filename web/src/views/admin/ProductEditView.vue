@@ -576,11 +576,8 @@ async function save(): Promise<void> {
               </p>
             </ElFormItem>
           </ElForm>
-          <ElButton type="primary" :loading="saving" style="width: 100%" @click="save">
-            {{ isNew ? '创建产品' : '保存修改' }}
-          </ElButton>
-          <p v-if="!isNew" class="muted" style="font-size: 12px; margin: 10px 0 0">
-            上架前至少需要上传封面或发布一个版本。
+          <p v-if="!isNew" class="muted" style="font-size: 12px; margin: 4px 0 0">
+            修改后点击页面右上角“保存修改”生效；上架前至少需要上传封面或发布一个版本。
           </p>
         </section>
 

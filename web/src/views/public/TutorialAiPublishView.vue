@@ -149,6 +149,10 @@ curl -sS -X POST "$BASE/api/v1/open/products/$PRODUCT_ID/releases" \\
 curl -sS -X POST "$BASE/api/v1/open/releases/$RELEASE_ID/publish" \\
   -H "Authorization: Bearer $APP_HUB_KEY"
 
+# 产品上架（草稿或已归档产品均可；需要 products:publish，且产品已有封面或已发布版本）
+curl -sS -X POST "$BASE/api/v1/open/products/$PRODUCT_ID/publish" \\
+  -H "Authorization: Bearer $APP_HUB_KEY"
+
 # 撤回已发布版本（停止下发新升级，已下载客户端不受影响）
 curl -sS -X POST "$BASE/api/v1/open/releases/$RELEASE_ID/yank" \\
   -H "Authorization: Bearer $APP_HUB_KEY"`,
@@ -223,7 +227,7 @@ curl -sS "$BASE/api/v1/open/metrics/overview?product_id=$PRODUCT_ID" \\
             当用户对 AI 助手说“把这个构建上传成 1.3.0 版本”时，助手应通过本教程的步骤调用 Open API；
             CI 流水线也可以在构建完成后执行同样的流程。核心原则是：
             <strong>先查询、再上传、默认只产出草稿、由人工审核发布</strong>；
-            只有显式授予 <code>releases:publish</code> 作用域的 Key 才允许自动发布。
+            只有显式授予 <code>releases:publish</code>（版本发布/撤回）与 <code>products:publish</code>（产品上架）作用域的 Key 才允许端到端自动发布。
           </p>
           <div class="tut-table-wrap">
             <table>
@@ -252,7 +256,7 @@ curl -sS "$BASE/api/v1/open/metrics/overview?product_id=$PRODUCT_ID" \\
                 </tr>
                 <tr>
                   <td>不提供的能力</td>
-                  <td>Open API 不能删除/归档/下架产品、管理管理员或 API Key、读取审计日志与设备明细、删除已发布版本；产品上架需 <code>releases:publish</code> 作用域（见第 8 节），其余操作由管理员在后台完成</td>
+                  <td>Open API 不能删除/归档/下架产品、管理管理员或 API Key、读取审计日志与设备明细、删除已发布版本；产品上架需 <code>products:publish</code> 作用域（见第 8 节），其余操作由管理员在后台完成</td>
                 </tr>
               </tbody>
             </table>
@@ -304,7 +308,7 @@ curl -sS "$BASE/api/v1/open/metrics/overview?product_id=$PRODUCT_ID" \\
                 </tr>
                 <tr>
                   <td>AI 上传并可发布</td>
-                  <td>上述作用域 + <code>releases:publish</code></td>
+                  <td>上述作用域 + <code>releases:publish</code>（版本发布/撤回）+ <code>products:publish</code>（产品上架）</td>
                   <td>受信任的自动化流水线，允许创建即发布或调用发布接口</td>
                 </tr>
                 <tr>
@@ -569,8 +573,16 @@ curl -sS "$BASE/api/v1/open/metrics/overview?product_id=$PRODUCT_ID" \\
             <li>
               <span class="tut-step-title">上架产品（草稿 / 已归档产品恢复发布）</span>
               版本发布后，若产品本身仍为草稿或已归档，调用 <code>POST /api/v1/open/products/{productId}/publish</code>
-              （需要 <code>releases:publish</code>）。上架要求产品至少有封面图或存在已发布版本；已发布产品重复调用会幂等返回当前产品信息；
+              （需要独立的 <code>products:publish</code> 作用域，<code>releases:publish</code> 仅用于版本发布/撤回）。上架要求产品至少有封面图或存在已发布版本；已发布产品重复调用会幂等返回当前产品信息；
               响应为更新后的产品详情（<code>status = "published"</code>）。Open API 仍不提供下架、归档或删除产品接口。
+            </li>
+            <li>
+              <span class="tut-step-title">最短上架闭环</span>
+              创建产品草稿后，可选择以下任一方式满足上架前置条件：
+              <strong>（A）</strong> 上传封面图（<code>POST /open/uploads</code>，<code>purpose=image</code>，再通过
+              <code>PUT /open/products/{id}</code> 写入 <code>cover_file_id</code>）；或 <strong>（B）</strong> 发布首个版本
+              （上传制品 → 创建发布并 <code>publish=true</code> / 调用版本发布接口）。然后调用
+              <code>POST /open/products/{id}/publish</code> 上架产品。两者都不满足时上架接口返回 <code>422</code>。
             </li>
             <li>
               <span class="tut-step-title">发布前确认</span>

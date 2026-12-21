@@ -237,14 +237,19 @@ pub(crate) fn validate_optional_version(value: Option<&str>) -> ApiResult<Option
 
 pub(crate) fn validate_platform_arch(value: &str, field: &str) -> ApiResult<String> {
     let normalized = value.trim().to_ascii_lowercase();
-    if normalized.is_empty()
-        || normalized.len() > 32
-        || !normalized
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
-    {
+    let bytes = normalized.as_bytes();
+    let valid = !bytes.is_empty()
+        && bytes.len() <= 32
+        && bytes[0].is_ascii_alphanumeric()
+        && bytes[bytes.len() - 1].is_ascii_alphanumeric()
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'));
+    if !valid {
         return Err(ApiError::validation_details(
-            format!("{field} 格式不合法（1-32 位字母、数字、下划线、连字符或点）"),
+            format!(
+                "{field} 格式不合法（1-32 位字母、数字、下划线、连字符或点，且必须以字母或数字开头结尾）"
+            ),
             json!({ "field": field }),
         ));
     }

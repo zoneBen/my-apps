@@ -6,17 +6,19 @@ import 'element-plus/dist/index.css'
 import 'element-plus/theme-chalk/dark/css-vars.css'
 import '../../styles/element-theme.css'
 import { useAuthStore } from '../../stores/auth'
-import { getErrorMessage } from '../../api/http'
+import { ApiError, getErrorMessage } from '../../api/http'
 
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 
 const form = reactive({
-  username: 'admin',
+  username: '',
   password: '',
+  totpCode: '',
 })
 const submitting = ref(false)
+const mfaRequired = ref(false)
 const errorText = ref('')
 
 async function submit(): Promise<void> {
@@ -24,10 +26,14 @@ async function submit(): Promise<void> {
     errorText.value = '请输入用户名和密码'
     return
   }
+  if (mfaRequired.value && !form.totpCode.trim()) {
+    errorText.value = '请输入动态验证码'
+    return
+  }
   submitting.value = true
   errorText.value = ''
   try {
-    await auth.login(form.username.trim(), form.password)
+    await auth.login(form.username.trim(), form.password, form.totpCode.trim() || undefined)
     ElMessage.success('登录成功')
     const redirect =
       typeof route.query.redirect === 'string' && route.query.redirect.startsWith('/')
@@ -35,6 +41,12 @@ async function submit(): Promise<void> {
         : '/admin/dashboard'
     await router.replace(redirect)
   } catch (error: unknown) {
+    if (
+      error instanceof ApiError &&
+      (error.code === 'MFA_REQUIRED' || error.code === 'MFA_INVALID')
+    ) {
+      mfaRequired.value = true
+    }
     errorText.value = getErrorMessage(error)
   } finally {
     submitting.value = false
@@ -77,6 +89,17 @@ async function submit(): Promise<void> {
         />
       </el-form-item>
 
+      <el-form-item v-if="mfaRequired" label="动态验证码">
+        <el-input
+          v-model="form.totpCode"
+          maxlength="6"
+          inputmode="numeric"
+          autocomplete="one-time-code"
+          placeholder="请输入 6 位动态验证码"
+          @keyup.enter="submit"
+        />
+      </el-form-item>
+
       <el-alert
         v-if="errorText"
         :title="errorText"
@@ -97,8 +120,7 @@ async function submit(): Promise<void> {
       </el-button>
 
       <p class="admin-login__hint">
-        首次使用请先在服务器上通过 CLI 创建管理员：
-        <code>apphub admin create --username admin</code>
+        连续登录失败将触发临时锁定并记录审计日志；建议启用 MFA 动态验证码。
       </p>
     </el-form>
   </div>

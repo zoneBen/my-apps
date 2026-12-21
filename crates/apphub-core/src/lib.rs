@@ -6,6 +6,7 @@ pub mod crypto;
 pub mod error;
 pub mod model;
 pub mod scope;
+pub mod totp;
 pub mod version;
 
 pub use error::CoreError;

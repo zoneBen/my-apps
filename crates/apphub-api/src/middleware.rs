@@ -41,6 +41,7 @@ pub async fn request_id(mut req: Request, next: Next) -> Response {
 }
 
 pub async fn security_headers(req: Request, next: Next) -> Response {
+    let path = req.uri().path().to_owned();
     let mut response = next.run(req).await;
     let headers = response.headers_mut();
     headers.insert(
@@ -60,8 +61,18 @@ pub async fn security_headers(req: Request, next: Next) -> Response {
         HeaderValue::from_static("camera=(), microphone=(), geolocation=(), payment=()"),
     );
     headers.insert(
+        HeaderName::from_static("strict-transport-security"),
+        HeaderValue::from_static("max-age=31536000; includeSubDomains"),
+    );
+    headers.insert(
         HeaderName::from_static("content-security-policy"),
         HeaderValue::from_static(CSP),
     );
+    if path.starts_with("/api/v1/admin") {
+        headers.insert(
+            axum::http::header::CACHE_CONTROL,
+            HeaderValue::from_static("no-store"),
+        );
+    }
     response
 }

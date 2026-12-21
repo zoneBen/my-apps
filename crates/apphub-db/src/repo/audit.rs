@@ -42,11 +42,7 @@ pub async fn insert_audit<E: DbAccess + ?Sized>(
     Ok(())
 }
 
-pub async fn list_audit_logs<E: DbAccess + ?Sized>(
-    exec: &mut E,
-    filter: &AuditFilter,
-) -> Result<(Vec<AuditLog>, i64), DbError> {
-    let (page, page_size) = pagination(filter.page, filter.page_size);
+fn audit_where(filter: &AuditFilter) -> (String, Vec<DbValue>) {
     let mut conditions: Vec<&str> = Vec::new();
     let mut args: Vec<DbValue> = Vec::new();
 
@@ -54,20 +50,56 @@ pub async fn list_audit_logs<E: DbAccess + ?Sized>(
         conditions.push("actor_type = ?");
         args.push(DbValue::text(actor_type));
     }
-    if let Some(action) = filter.action.as_deref().filter(|v| !v.is_empty()) {
+    if let Some(actor_id) = filter
+        .actor_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
+        conditions.push("actor_id = ?");
+        args.push(DbValue::text(actor_id));
+    }
+    if let Some(action) = filter
+        .action
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
         conditions.push("action = ?");
         args.push(DbValue::text(action));
     }
-    if let Some(resource_type) = filter.resource_type.as_deref().filter(|v| !v.is_empty()) {
+    if let Some(resource_type) = filter
+        .resource_type
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+    {
         conditions.push("resource_type = ?");
         args.push(DbValue::text(resource_type));
     }
+    if let Some(from_ms) = filter.from_ms {
+        conditions.push("created_at >= ?");
+        args.push(DbValue::int(from_ms));
+    }
+    if let Some(to_ms) = filter.to_ms {
+        conditions.push("created_at <= ?");
+        args.push(DbValue::int(to_ms));
+    }
 
-    let where_clause = if conditions.is_empty() {
+    let clause = if conditions.is_empty() {
         String::new()
     } else {
         format!(" WHERE {}", conditions.join(" AND "))
     };
+    (clause, args)
+}
+
+pub async fn list_audit_logs<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    filter: &AuditFilter,
+) -> Result<(Vec<AuditLog>, i64), DbError> {
+    let (page, page_size) = pagination(filter.page, filter.page_size);
+    let (where_clause, args) = audit_where(filter);
 
     let count_sql = format!("SELECT COUNT(*) AS count FROM audit_logs{where_clause}");
     let total = exec.fetch_one(&count_sql, &args).await?.i64("count")?;
@@ -86,4 +118,21 @@ pub async fn list_audit_logs<E: DbAccess + ?Sized>(
         .map(map_audit)
         .collect::<Result<Vec<_>, _>>()?;
     Ok((items, total))
+}
+
+/// List filtered audit logs without pagination (bounded by `limit`) for CSV export.
+pub async fn list_audit_logs_export<E: DbAccess + ?Sized>(
+    exec: &mut E,
+    filter: &AuditFilter,
+    limit: i64,
+) -> Result<Vec<AuditLog>, DbError> {
+    let (where_clause, mut args) = audit_where(filter);
+    args.push(DbValue::int(limit.clamp(1, 20_000)));
+    let sql = format!(
+        "SELECT id, actor_type, actor_id, action, resource_type, resource_id, summary, \
+         detail_json, created_at FROM audit_logs{where_clause} \
+         ORDER BY created_at DESC, id DESC LIMIT ?"
+    );
+    let rows = exec.fetch_all(&sql, &args).await?;
+    rows.into_iter().map(map_audit).collect()
 }

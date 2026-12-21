@@ -85,6 +85,7 @@ export interface PublicArtifact {
 
 export interface PublicRelease {
   id: string
+  channel: string
   version: string
   platform: string
   arch: string

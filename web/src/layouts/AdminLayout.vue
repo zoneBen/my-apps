@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { RouterView, useRoute, useRouter } from 'vue-router'
 import {
   ElAside,
@@ -33,6 +33,14 @@ const auth = useAuthStore()
 
 const pageTitle = computed(() => String(route.meta.title ?? '管理后台'))
 const username = computed(() => auth.admin?.username ?? 'admin')
+const menuOpen = ref(false)
+
+watch(
+  () => route.fullPath,
+  () => {
+    menuOpen.value = false
+  },
+)
 
 async function handleLogout(): Promise<void> {
   await auth.logout()
@@ -43,7 +51,12 @@ async function handleLogout(): Promise<void> {
 
 <template>
   <el-container class="admin-shell">
-    <el-aside width="232px" class="admin-aside">
+    <div v-if="menuOpen" class="admin-overlay" aria-hidden="true" @click="menuOpen = false"></div>
+    <el-aside
+      width="232px"
+      class="admin-aside"
+      :class="{ 'admin-aside--open': menuOpen }"
+    >
       <div class="admin-aside__brand">
         <span class="brand__mark" aria-hidden="true">
           <svg viewBox="0 0 32 32" fill="none">
@@ -58,7 +71,12 @@ async function handleLogout(): Promise<void> {
         <span class="brand__text">AppHub<span class="brand__dot">.</span></span>
         <span class="admin-aside__tag">ADMIN</span>
       </div>
-      <el-menu router :default-active="route.path" class="admin-menu">
+      <el-menu
+        router
+        :default-active="route.path"
+        class="admin-menu"
+        @select="menuOpen = false"
+      >
         <el-menu-item index="/admin/dashboard" title="数据概览">
           <ElIcon><DataBoard /></ElIcon>
           <span>数据概览</span>
@@ -100,7 +118,17 @@ async function handleLogout(): Promise<void> {
 
     <el-container class="admin-workspace">
       <el-header class="admin-header">
-        <span class="admin-header__title">{{ pageTitle }}</span>
+        <div class="admin-header__left">
+          <button
+            type="button"
+            class="admin-menu-toggle"
+            aria-label="打开导航菜单"
+            @click="menuOpen = !menuOpen"
+          >
+            ☰
+          </button>
+          <span class="admin-header__title">{{ pageTitle }}</span>
+        </div>
         <div class="admin-header__user">
           <span class="admin-header__avatar" aria-hidden="true">{{ username.slice(0, 1).toUpperCase() }}</span>
           <span>{{ username }}</span>
